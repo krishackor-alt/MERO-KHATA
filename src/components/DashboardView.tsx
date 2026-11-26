@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -8,22 +8,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Download,
   Edit3,
-  FileJson,
   Flame,
   HandCoins,
   Landmark,
   Link2,
   NotebookPen,
   Plus,
-  RotateCcw,
   Search,
   Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
   Wallet,
   X,
   Zap,
@@ -35,13 +31,13 @@ import {
   DailyCheckIn,
   FilterTab,
   FutureCost,
-  MeroKhataBackup,
   MoodType,
   QuickShortcut,
   SavingsAccount,
   Transaction,
 } from '../types';
 import {
+  addDaysMidnight,
   computeNoSpendStats,
   diffDaysMidnight,
   formatCalendarDate,
@@ -63,7 +59,6 @@ interface DashboardViewProps {
   creditLedger: CreditItem[];
   dailyCheckIns: DailyCheckIn[];
   onCycleOffsetChange: (newOffset: number) => void;
-  onSalaryCycleDayChange: (day: number) => void;
   onBudgetLimitChange: (limit: number) => void;
   onOpenAddModal: (mode?: 'manual' | 'smart') => void;
   onEditTransaction: (tx: Transaction) => void;
@@ -72,10 +67,6 @@ interface DashboardViewProps {
   onUpdateScratchpad: (text: string) => void;
   onPromoteScratchpadToNote: () => void;
   onSaveDailyCheckIn: (entry: Omit<DailyCheckIn, 'updatedAt'>) => void;
-  onExportBackup: () => void;
-  onRestoreBackup: (backup: MeroKhataBackup) => void;
-  onStartFresh: () => void;
-  onResetDemoData: () => void;
   onOpenSettings: () => void;
   onNavigateToView: (view: ActiveView) => void;
 }
@@ -90,7 +81,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   creditLedger,
   dailyCheckIns,
   onCycleOffsetChange,
-  onSalaryCycleDayChange,
   onBudgetLimitChange,
   onOpenAddModal,
   onEditTransaction,
@@ -99,17 +89,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateScratchpad,
   onPromoteScratchpadToNote,
   onSaveDailyCheckIn,
-  onExportBackup,
-  onRestoreBackup,
-  onStartFresh,
-  onResetDemoData,
   onOpenSettings,
   onNavigateToView,
 }) => {
   const {
     currency,
     calendar,
-    salaryCycleDay,
     monthlyBudgetLimit,
     privacyMode,
     customCategories,
@@ -117,25 +102,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     countdown,
     quickScratchpad,
     personalMotto,
+    dashboardWidgets,
   } = settings;
 
   const todayISO = toISODate();
+  const yesterdayISO = toISODate(addDaysMidnight(todayISO, -1));
 
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetInput, setBudgetInput] = useState(String(monthlyBudgetLimit));
-  const [restoreStatus, setRestoreStatus] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
-  const [confirmFresh, setConfirmFresh] = useState(false);
 
   // Quick Shortcut toast + Undo state
   const [shortcutToast, setShortcutToast] = useState<{
     txId: string;
     label: string;
     amount: number;
+    walletName?: string;
   } | null>(null);
 
   // Scratchpad saved feedback
@@ -151,27 +134,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
   const [checkInSaved, setCheckInSaved] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Cycle summary metrics + Safe-to-Spend + True Net Worth
+  // Cycle summary metrics + Spent Today + Safe-to-Spend + True Net Worth
   const metrics = useMemo(() => {
     let cycleIncome = 0;
     let cycleExpense = 0;
     let cycleCreditTotal = 0;
     let cycleCreditPayable = 0;
     let cycleCreditReceivable = 0;
+    let spentToday = 0;
 
     for (const tx of cycleTransactions) {
       if (tx.type === 'income') {
         cycleIncome += tx.amount;
       } else if (tx.type === 'expense') {
         cycleExpense += tx.amount;
+        if (tx.date === todayISO) spentToday += tx.amount;
       } else if (tx.type === 'credit') {
         cycleCreditTotal += tx.amount;
         if (tx.creditDirection === 'receivable') {
           cycleCreditReceivable += tx.amount;
         } else {
           cycleCreditPayable += tx.amount;
+          if (tx.date === todayISO) spentToday += tx.amount;
         }
       }
     }
@@ -186,7 +170,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const netCycleCash = cycleIncome - cycleExpense;
     const netAllTimeCash = allTimeIncome - allTimeExpense;
 
-    // Future costs falling in active cycle (or upcoming due <= cycle end)
     const upcomingFutureInCycle = futureCosts
       .filter(
         (fc) =>
@@ -196,7 +179,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const safeToSpend = netCycleCash - upcomingFutureInCycle;
 
-    // True Net Worth across Wallets + Credit Ledger
     const totalSavingsAccounts = savingsAccounts.reduce(
       (sum, acc) => sum + acc.balance,
       0
@@ -212,7 +194,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const trueNetWorth =
       totalSavingsAccounts + totalReceivables - totalPayables;
 
-    // Total outflow tracked against monthly budget (Cash Expenses + Payable Udharo purchases)
     const totalBudgetedSpend = cycleExpense + cycleCreditPayable;
     const budgetPercent =
       monthlyBudgetLimit > 0 ? (totalBudgetedSpend / monthlyBudgetLimit) * 100 : 0;
@@ -235,6 +216,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       cycleCreditTotal,
       cycleCreditPayable,
       cycleCreditReceivable,
+      spentToday,
       netCycleCash,
       netAllTimeCash,
       upcomingFutureInCycle,
@@ -257,6 +239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     savingsAccounts,
     creditLedger,
     monthlyBudgetLimit,
+    todayISO,
   ]);
 
   const noSpendStats = useMemo(
@@ -264,10 +247,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [allTransactions, cycleWindow, todayISO]
   );
 
-  // Filtered & searched transactions within active cycle
-  const filteredTransactions = useMemo(() => {
+  // Filtered & grouped by date (descending)
+  const groupedTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return cycleTransactions
+    const filtered = cycleTransactions
       .filter((tx) => {
         if (filterTab !== 'all' && tx.type !== filterTab) return false;
         if (!q) return true;
@@ -279,7 +262,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         );
       })
       .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  }, [cycleTransactions, filterTab, searchQuery]);
+
+    const groups: Array<{
+      date: string;
+      label: string;
+      subLabel?: string;
+      dailyOutflow: number;
+      items: Transaction[];
+    }> = [];
+
+    for (const tx of filtered) {
+      let group = groups.find((g) => g.date === tx.date);
+      if (!group) {
+        const formatted = formatCalendarDate(tx.date, calendar, {
+          includeYear: true,
+        });
+        const label =
+          tx.date === todayISO
+            ? 'Today'
+            : tx.date === yesterdayISO
+            ? 'Yesterday'
+            : formatted;
+        const subLabel =
+          tx.date === todayISO || tx.date === yesterdayISO
+            ? formatCalendarDate(tx.date, calendar, { includeYear: false })
+            : undefined;
+        group = {
+          date: tx.date,
+          label,
+          subLabel,
+          dailyOutflow: 0,
+          items: [],
+        };
+        groups.push(group);
+      }
+      group.items.push(tx);
+      if (
+        tx.type === 'expense' ||
+        (tx.type === 'credit' && tx.creditDirection !== 'receivable')
+      ) {
+        group.dailyOutflow += tx.amount;
+      }
+    }
+
+    return groups;
+  }, [cycleTransactions, filterTab, searchQuery, calendar, todayISO, yesterdayISO]);
 
   const counts = useMemo(() => {
     return {
@@ -300,51 +327,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleTriggerShortcut = (qs: QuickShortcut) => {
     const txId = onQuickShortcutTrigger(qs);
+    const wallet = qs.accountId
+      ? savingsAccounts.find((a) => a.id === qs.accountId)
+      : undefined;
     setShortcutToast({
       txId,
       label: `${qs.emoji} ${qs.label}`,
       amount: qs.amount,
+      walletName: wallet?.name,
     });
-  };
-
-  const handleFileRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const raw = event.target?.result;
-        if (typeof raw !== 'string') throw new Error('Invalid file content.');
-        const parsed = JSON.parse(raw) as MeroKhataBackup;
-        if (
-          !parsed ||
-          !Array.isArray(parsed.transactions) ||
-          !Array.isArray(parsed.creditLedger) ||
-          !parsed.settings
-        ) {
-          throw new Error(
-            'Invalid Mero Khata backup structure. Missing transactions, creditLedger, or settings.'
-          );
-        }
-        onRestoreBackup(parsed);
-        setRestoreStatus({
-          type: 'success',
-          message: `Restored ${parsed.transactions.length} transactions & ${parsed.creditLedger.length} credit records!`,
-        });
-      } catch (err) {
-        setRestoreStatus({
-          type: 'error',
-          message:
-            err instanceof Error
-              ? err.message
-              : 'Failed to parse JSON backup file.',
-        });
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
-    };
-    reader.readAsText(file);
   };
 
   const cycleLabel = formatCycleRangeLabel(cycleWindow, calendar);
@@ -352,58 +343,62 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ? diffDaysMidnight(todayISO, countdown.targetDate)
     : 0;
 
+  const showScratch = dashboardWidgets.showScratchpad;
+  const showCheckIn = dashboardWidgets.showDailyCheckIn;
+
   return (
     <div className="space-y-5">
       {/* Personal Milestone Countdown Banner */}
-      {countdown.enabled && countdown.title.trim() && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm">
-            <span className="text-lg">{countdown.emoji || '🎯'}</span>
-            <div>
-              <span className="font-bold text-slate-900 dark:text-white">
-                {countdown.title}
+      {dashboardWidgets.showCountdown &&
+        countdown.enabled &&
+        countdown.title.trim() && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+              <span className="text-lg">{countdown.emoji || '🎯'}</span>
+              <div>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {countdown.title}
+                </span>
+                <span className="text-slate-400 mx-1.5">•</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {formatCalendarDate(countdown.targetDate, calendar)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded-xl text-xs font-extrabold ${
+                  countdownDaysLeft === 0
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : countdownDaysLeft < 0
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    : 'bg-crimson-500/10 text-crimson-600 dark:text-crimson-400'
+                }`}
+              >
+                {countdownDaysLeft === 0
+                  ? 'Today!'
+                  : countdownDaysLeft > 0
+                  ? `${countdownDaysLeft} ${countdownDaysLeft === 1 ? 'day' : 'days'} to go`
+                  : `Passed ${Math.abs(countdownDaysLeft)}d ago`}
               </span>
-              <span className="text-slate-400 mx-1.5">•</span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                {formatCalendarDate(countdown.targetDate, calendar)}
-              </span>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-crimson-500 transition"
+                title="Customize countdown in Settings"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
+        )}
 
-          <div className="flex items-center gap-2">
-            <span
-              className={`px-2.5 py-1 rounded-xl text-xs font-extrabold ${
-                countdownDaysLeft === 0
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                  : countdownDaysLeft < 0
-                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-500'
-                  : 'bg-crimson-500/10 text-crimson-600 dark:text-crimson-400'
-              }`}
-            >
-              {countdownDaysLeft === 0
-                ? 'Today!'
-                : countdownDaysLeft > 0
-                ? `${countdownDaysLeft} ${countdownDaysLeft === 1 ? 'day' : 'days'} to go`
-                : `Passed ${Math.abs(countdownDaysLeft)}d ago`}
-            </span>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-crimson-500 transition"
-              title="Customize countdown in Settings"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Top Hero Card: Net Cash Balance, Safe-to-Spend, True Net Worth & Salary Cycle */}
+      {/* Top Hero Card: Net Cash, Spent Today, Safe-to-Spend, True Net Worth & Salary Cycle */}
       <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-crimson-950 text-white p-5 sm:p-6 shadow-xl border border-slate-800 relative overflow-hidden">
         <div className="absolute -right-10 -top-10 w-44 h-44 rounded-full bg-crimson-500/15 blur-2xl pointer-events-none" />
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          {/* Net Cash Balance & Safe-to-Spend */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300 uppercase tracking-wider flex-wrap">
               <Wallet className="w-4 h-4 text-crimson-400" />
@@ -432,8 +427,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
 
-            {/* Safe-to-Spend + True Net Worth Pills */}
+            {/* Spent Today + Safe-to-Spend + True Net Worth Pills */}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/15 border border-rose-400/25 text-xs">
+                <ArrowUpRight className="w-3.5 h-3.5 text-rose-300" />
+                <span className="text-rose-100">Spent Today:</span>
+                <strong className="text-rose-200">
+                  {formatCurrency(metrics.spentToday, currency, { privacyMode })}
+                </strong>
+              </div>
+
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-xs">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
                 <span className="text-emerald-100">Safe-to-Spend:</span>
@@ -443,11 +446,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     privacyMode,
                   })}
                 </strong>
-                {metrics.upcomingFutureInCycle > 0 && (
-                  <span className="text-[10px] text-emerald-200/80">
-                    (after {formatCurrency(metrics.upcomingFutureInCycle, currency, { privacyMode })} future costs)
-                  </span>
-                )}
               </div>
 
               <button
@@ -457,7 +455,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 title="Open Current Savings & Wallets"
               >
                 <Landmark className="w-3.5 h-3.5 text-amber-300" />
-                <span className="text-slate-200">True Net Worth:</span>
+                <span className="text-slate-200">Net Worth:</span>
                 <strong className="text-white">
                   {formatCurrency(metrics.trueNetWorth, currency, {
                     showSign: true,
@@ -468,29 +466,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Salary Cycle Navigator & Custom Cycle Day Selector */}
-          <div className="bg-white/10 backdrop-blur-md rounded-xl p-3 border border-white/15 flex flex-col gap-2 min-w-[260px]">
+          {/* Clean Salary Cycle Navigator (Start Day moved to Settings) */}
+          <div className="bg-white/10 backdrop-blur-md rounded-xl p-3 border border-white/15 flex flex-col gap-2 min-w-[250px]">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-crimson-100">
                 <CalendarClock className="w-4 h-4 text-crimson-400 shrink-0" />
                 <span>Salary Cycle</span>
               </div>
-
-              <label className="flex items-center gap-1.5 text-xs text-slate-200">
-                <span className="text-slate-300">Start Day:</span>
-                <select
-                  value={salaryCycleDay}
-                  onChange={(e) => onSalaryCycleDayChange(Number(e.target.value))}
-                  className="bg-slate-900/90 text-white border border-white/20 rounded-lg px-2 py-0.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-crimson-400"
-                  aria-label="Salary Cycle Start Day (1 to 31)"
-                >
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
-                    <option key={day} value={day}>
-                      Day {day}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[11px] text-slate-300 hover:text-white underline"
+                title="Change Salary Cycle Start Day in Settings"
+              >
+                Cycle Day {settings.salaryCycleDay}
+              </button>
             </div>
 
             <div className="flex items-center justify-between gap-1 bg-slate-950/50 rounded-lg px-2 py-1.5">
@@ -698,78 +688,84 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* 1-Tap Quick-Spend Shortcuts Bar */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 sm:px-4 shadow-sm space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-            <Zap className="w-3.5 h-3.5 text-amber-500" />
-            <span>1-Tap Quick Spend</span>
-          </span>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
-          >
-            Customize Shortcuts
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-          {quickShortcuts.length === 0 ? (
+      {dashboardWidgets.showQuickShortcuts && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 sm:px-4 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-amber-500" />
+              <span>1-Tap Quick Spend</span>
+            </span>
             <button
               type="button"
               onClick={onOpenSettings}
-              className="text-xs text-slate-400 hover:text-crimson-500"
+              className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
             >
-              + Add 1-tap shortcuts in Settings
+              Customize Shortcuts
             </button>
-          ) : (
-            quickShortcuts.map((qs) => (
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {quickShortcuts.length === 0 ? (
               <button
-                key={qs.id}
                 type="button"
-                onClick={() => handleTriggerShortcut(qs)}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-crimson-500/10 hover:border-crimson-500/40 border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition active:scale-95"
+                onClick={onOpenSettings}
+                className="text-xs text-slate-400 hover:text-crimson-500"
               >
-                <span>{qs.emoji}</span>
-                <span className="text-slate-800 dark:text-slate-100">
-                  {qs.label}
-                </span>
-                <span className="text-crimson-600 dark:text-crimson-400 font-bold">
-                  {formatCurrency(qs.amount, currency, { privacyMode })}
-                </span>
+                + Add 1-tap shortcuts in Settings
               </button>
-            ))
+            ) : (
+              quickShortcuts.map((qs) => (
+                <button
+                  key={qs.id}
+                  type="button"
+                  onClick={() => handleTriggerShortcut(qs)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-crimson-500/10 hover:border-crimson-500/40 border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition active:scale-95"
+                >
+                  <span>{qs.emoji}</span>
+                  <span className="text-slate-800 dark:text-slate-100">
+                    {qs.label}
+                  </span>
+                  <span className="text-crimson-600 dark:text-crimson-400 font-bold">
+                    {formatCurrency(qs.amount, currency, { privacyMode })}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+
+          {shortcutToast && (
+            <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-200">
+              <span>
+                Logged <strong>{shortcutToast.label}</strong> (
+                {formatCurrency(shortcutToast.amount, currency, { privacyMode })}
+                )
+                {shortcutToast.walletName
+                  ? ` • Updated ${shortcutToast.walletName}`
+                  : ''}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteTransaction(shortcutToast.txId);
+                    setShortcutToast(null);
+                  }}
+                  className="font-bold underline text-rose-600 dark:text-rose-400"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShortcutToast(null)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           )}
         </div>
-
-        {shortcutToast && (
-          <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-200">
-            <span>
-              Logged <strong>{shortcutToast.label}</strong> (
-              {formatCurrency(shortcutToast.amount, currency, { privacyMode })})
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteTransaction(shortcutToast.txId);
-                  setShortcutToast(null);
-                }}
-                className="font-bold underline text-rose-600 dark:text-rose-400"
-              >
-                Undo
-              </button>
-              <button
-                type="button"
-                onClick={() => setShortcutToast(null)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 3 Summary Tiles: Income, Expense, On Credit (उधारो) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -841,123 +837,131 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Personal Companion Row: Quick Scratchpad + No-Spend Streak & Mini Check-in */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Quick Scratchpad */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm flex flex-col justify-between space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
-              <NotebookPen className="w-4 h-4 text-crimson-500" />
-              <span>Quick Scratchpad (छिटो नोट)</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => onNavigateToView('notes')}
-              className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
-            >
-              All Notes →
-            </button>
-          </div>
-
-          <textarea
-            rows={2}
-            value={quickScratchpad}
-            onChange={(e) => onUpdateScratchpad(e.target.value)}
-            placeholder="Jot down a quick thought, reminder, or item to buy..."
-            className="w-full rounded-xl p-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-crimson-500"
-          />
-
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400">
-              {scratchSavedFeedback ? (
-                <span className="text-emerald-500 font-semibold">
-                  Saved to Personal Notes!
+      {/* Personal Companion Row (Scratchpad & No-Spend Check-In, adaptive width) */}
+      {(showScratch || showCheckIn) && (
+        <div
+          className={`grid gap-4 ${
+            showScratch && showCheckIn ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
+          {showScratch && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm flex flex-col justify-between space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
+                  <NotebookPen className="w-4 h-4 text-crimson-500" />
+                  <span>Quick Scratchpad (छिटो नोट)</span>
                 </span>
-              ) : (
-                'Auto-saved locally'
-              )}
-            </span>
-            {quickScratchpad.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  onPromoteScratchpadToNote();
-                  setScratchSavedFeedback(true);
-                  setTimeout(() => setScratchSavedFeedback(false), 2200);
-                }}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-crimson-600 text-white hover:bg-crimson-700 transition"
-              >
-                Save as Note
-              </button>
-            )}
-          </div>
-        </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToView('notes')}
+                  className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
+                >
+                  All Notes →
+                </button>
+              </div>
 
-        {/* No-Spend Streak & Mini Daily Check-in */}
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm flex flex-col justify-between space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                <Flame className="w-3.5 h-3.5 text-emerald-500" />
-                {noSpendStats.currentStreak}d No-Spend Streak
-              </span>
-              <span className="text-[11px] text-slate-400">
-                ({noSpendStats.noSpendDaysInCycle}/{noSpendStats.elapsedDaysChecked} cycle days)
-              </span>
+              <textarea
+                rows={2}
+                value={quickScratchpad}
+                onChange={(e) => onUpdateScratchpad(e.target.value)}
+                placeholder="Jot down a quick thought, reminder, or item to buy..."
+                className="w-full rounded-xl p-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-crimson-500"
+              />
+
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-slate-400">
+                  {scratchSavedFeedback ? (
+                    <span className="text-emerald-500 font-semibold">
+                      Saved to Personal Notes!
+                    </span>
+                  ) : (
+                    'Auto-saved locally'
+                  )}
+                </span>
+                {quickScratchpad.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPromoteScratchpadToNote();
+                      setScratchSavedFeedback(true);
+                      setTimeout(() => setScratchSavedFeedback(false), 2200);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-crimson-600 text-white hover:bg-crimson-700 transition"
+                  >
+                    Save as Note
+                  </button>
+                )}
+              </div>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => onNavigateToView('notes')}
-              className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
-            >
-              Journal →
-            </button>
-          </div>
+          {showCheckIn && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm flex flex-col justify-between space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <Flame className="w-3.5 h-3.5 text-emerald-500" />
+                    {noSpendStats.currentStreak}d No-Spend Streak
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    ({noSpendStats.noSpendDaysInCycle}/{noSpendStats.elapsedDaysChecked} cycle days)
+                  </span>
+                </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {MOOD_OPTIONS.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setCheckInMood(m.id)}
-                className={`px-2 py-1 rounded-lg text-xs border transition ${
-                  checkInMood === m.id
-                    ? 'bg-crimson-600 text-white border-crimson-600'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
-                }`}
-                title={m.label}
-              >
-                {m.emoji}
-              </button>
-            ))}
-            <input
-              type="text"
-              value={checkInReflection}
-              onChange={(e) => setCheckInReflection(e.target.value)}
-              placeholder="Today's 1-line check-in..."
-              className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                onSaveDailyCheckIn({
-                  date: todayISO,
-                  mood: checkInMood,
-                  reflection: checkInReflection.trim(),
-                });
-                setCheckInSaved(true);
-                setTimeout(() => setCheckInSaved(false), 2000);
-              }}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90"
-            >
-              {checkInSaved ? 'Saved!' : 'Check In'}
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToView('notes')}
+                  className="text-[11px] font-semibold text-crimson-600 dark:text-crimson-400 hover:underline"
+                >
+                  Journal →
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {MOOD_OPTIONS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setCheckInMood(m.id)}
+                    className={`px-2 py-1 rounded-lg text-xs border transition ${
+                      checkInMood === m.id
+                        ? 'bg-crimson-600 text-white border-crimson-600'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                    }`}
+                    title={m.label}
+                  >
+                    {m.emoji}
+                  </button>
+                ))}
+                <input
+                  type="text"
+                  value={checkInReflection}
+                  onChange={(e) => setCheckInReflection(e.target.value)}
+                  placeholder="Today's 1-line check-in..."
+                  className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveDailyCheckIn({
+                      date: todayISO,
+                      mood: checkInMood,
+                      reflection: checkInReflection.trim(),
+                    });
+                    setCheckInSaved(true);
+                    setTimeout(() => setCheckInSaved(false), 2000);
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90"
+                >
+                  {checkInSaved ? 'Saved!' : 'Check In'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
-      {/* Transactions Section: Search & Filter Tabs */}
+      {/* Transactions Section: Search, Filter Tabs & Date-Grouped Rows */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-200/70 dark:border-slate-800 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -966,7 +970,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Cycle Transactions (कारोबार विवरण)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Showing entries for {cycleLabel}
+                Grouped by date for {cycleLabel}
               </p>
             </div>
 
@@ -1028,7 +1032,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {filteredTransactions.length === 0 ? (
+        {groupedTransactions.length === 0 ? (
           <div className="p-8 text-center space-y-3">
             <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
               No transactions found for this filter in the current cycle.
@@ -1053,252 +1057,166 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-            {filteredTransactions.map((tx) => {
-              const catMeta = getCategoryMeta(tx.category, customCategories);
-              const dateLabel = formatCalendarDate(tx.date, calendar, {
-                includeYear: true,
-              });
-              const linkedAcc = tx.accountId
-                ? savingsAccounts.find((a) => a.id === tx.accountId)
-                : undefined;
-
-              return (
-                <div
-                  key={tx.id}
-                  className="p-3.5 sm:px-5 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${catMeta.bgLight}`}
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full"
-                        style={{ backgroundColor: catMeta.color }}
-                      />
-                    </div>
-
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {tx.description}
-                        </p>
-                        {tx.type === 'credit' && (
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              tx.creditDirection === 'receivable'
-                                ? 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/30'
-                                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                            }`}
-                          >
-                            {tx.creditDirection === 'receivable'
-                              ? 'उधारो • To Receive'
-                              : 'उधारो • To Pay'}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        <span className={`font-medium ${catMeta.textColor}`}>
-                          {tx.category}
-                        </span>
-                        <span>•</span>
-                        <span>{dateLabel}</span>
-                        {linkedAcc && (
-                          <>
-                            <span>•</span>
-                            <span className="text-indigo-600 dark:text-indigo-400 font-medium">
-                              {linkedAcc.name}
-                            </span>
-                          </>
-                        )}
-                        {tx.partyName && (
-                          <>
-                            <span>•</span>
-                            <span className="font-medium text-slate-700 dark:text-slate-300">
-                              Party: {tx.partyName}
-                            </span>
-                          </>
-                        )}
-                        {tx.dueDate && (
-                          <>
-                            <span>•</span>
-                            <span className="text-amber-600 dark:text-amber-400">
-                              Due:{' '}
-                              {formatCalendarDate(tx.dueDate, calendar, {
-                                includeYear: false,
-                              })}
-                            </span>
-                          </>
-                        )}
-                        {tx.linkedCreditId && (
-                          <span
-                            onClick={() => onNavigateToView('credit')}
-                            className="inline-flex items-center gap-0.5 text-[11px] text-crimson-600 dark:text-crimson-400 hover:underline cursor-pointer font-medium"
-                            title="Synced with Credit & Debt Ledger"
-                          >
-                            <Link2 className="w-3 h-3" />
-                            <span>Synced Ledger</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
+          <div>
+            {groupedTransactions.map((group) => (
+              <div key={group.date}>
+                {/* Date Group Header */}
+                <div className="px-4 sm:px-5 py-2 bg-slate-50/90 dark:bg-slate-800/50 border-y border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                      {group.label}
+                    </span>
+                    {group.subLabel && (
+                      <span className="text-[11px] text-slate-400">
+                        ({group.subLabel})
+                      </span>
+                    )}
                   </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <div className="text-right">
-                      <p
-                        className={`text-sm sm:text-base font-bold ${
-                          tx.type === 'income'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : tx.type === 'credit'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {tx.type === 'income'
-                          ? '+'
-                          : tx.type === 'expense'
-                          ? '-'
-                          : ''}
-                        {formatCurrency(tx.amount, currency, { privacyMode })}
-                      </p>
-                      <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                        {tx.type}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onEditTransaction(tx)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                        title="Edit transaction"
-                        aria-label={`Edit ${tx.description}`}
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTransaction(tx.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-                        title="Delete transaction"
-                        aria-label={`Delete ${tx.description}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                  {group.dailyOutflow > 0 && (
+                    <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                      −{formatCurrency(group.dailyOutflow, currency, { privacyMode })}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
-      {/* JSON Backup, Restore & Start Fresh Panel */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-              <FileJson className="w-5 h-5 text-crimson-500" />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Data Portability — JSON Backup, Restore & Clean Start
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Stored privately in your browser. Export your entire personal
-                khata or wipe sample data to start fresh.
-              </p>
-            </div>
-          </div>
+                {/* Transactions for that Date */}
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {group.items.map((tx) => {
+                    const catMeta = getCategoryMeta(tx.category, customCategories);
+                    const linkedAcc = tx.accountId
+                      ? savingsAccounts.find((a) => a.id === tx.accountId)
+                      : undefined;
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onExportBackup}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700 border border-slate-700 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Backup JSON</span>
-            </button>
+                    return (
+                      <div
+                        key={tx.id}
+                        className="p-3.5 sm:px-5 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${catMeta.bgLight}`}
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: catMeta.color }}
+                            />
+                          </div>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleFileRestore}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Restore JSON</span>
-            </button>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                {tx.description}
+                              </p>
+                              {tx.type === 'credit' && (
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                    tx.creditDirection === 'receivable'
+                                      ? 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/30'
+                                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  {tx.creditDirection === 'receivable'
+                                    ? 'उधारो • To Receive'
+                                    : 'उधारो • To Pay'}
+                                </span>
+                              )}
+                            </div>
 
-            {!confirmFresh ? (
-              <button
-                type="button"
-                onClick={() => setConfirmFresh(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 transition"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Start Fresh</span>
-              </button>
-            ) : (
-              <div className="inline-flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onStartFresh();
-                    setConfirmFresh(false);
-                  }}
-                  className="px-3 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white"
-                >
-                  Confirm Wipe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmFresh(false)}
-                  className="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-700"
-                >
-                  Cancel
-                </button>
+                            <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              <span className={`font-medium ${catMeta.textColor}`}>
+                                {tx.category}
+                              </span>
+                              {linkedAcc && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-indigo-600 dark:text-indigo-400 font-medium">
+                                    {linkedAcc.name}
+                                  </span>
+                                </>
+                              )}
+                              {tx.partyName && (
+                                <>
+                                  <span>•</span>
+                                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                                    Party: {tx.partyName}
+                                  </span>
+                                </>
+                              )}
+                              {tx.dueDate && (
+                                <>
+                                  <span>•</span>
+                                  <span className="text-amber-600 dark:text-amber-400">
+                                    Due:{' '}
+                                    {formatCalendarDate(tx.dueDate, calendar, {
+                                      includeYear: false,
+                                    })}
+                                  </span>
+                                </>
+                              )}
+                              {tx.linkedCreditId && (
+                                <span
+                                  onClick={() => onNavigateToView('credit')}
+                                  className="inline-flex items-center gap-0.5 text-[11px] text-crimson-600 dark:text-crimson-400 hover:underline cursor-pointer font-medium"
+                                  title="Synced with Credit & Debt Ledger"
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                  <span>Synced Ledger</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="text-right">
+                            <p
+                              className={`text-sm sm:text-base font-bold ${
+                                tx.type === 'income'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : tx.type === 'credit'
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {tx.type === 'income'
+                                ? '+'
+                                : tx.type === 'expense'
+                                ? '-'
+                                : ''}
+                              {formatCurrency(tx.amount, currency, { privacyMode })}
+                            </p>
+                            <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                              {tx.type}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEditTransaction(tx)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                              title="Edit transaction"
+                              aria-label={`Edit ${tx.description}`}
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTransaction(tx.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                              title="Delete transaction"
+                              aria-label={`Delete ${tx.description}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onResetDemoData}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              title="Reset to default sample data"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Demo</span>
-            </button>
-          </div>
-        </div>
-
-        {restoreStatus && (
-          <div
-            className={`mt-3 p-3 rounded-xl text-xs font-medium flex items-center justify-between ${
-              restoreStatus.type === 'success'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
-                : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
-            }`}
-          >
-            <span>{restoreStatus.message}</span>
-            <button
-              type="button"
-              onClick={() => setRestoreStatus(null)}
-              className="ml-2 text-current opacity-70 hover:opacity-100"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            ))}
           </div>
         )}
       </div>

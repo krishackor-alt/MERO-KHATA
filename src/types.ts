@@ -4,7 +4,13 @@ export type ThemeMode = 'light' | 'dark';
 export type TransactionType = 'expense' | 'income' | 'credit';
 export type CreditDirection = 'payable' | 'receivable';
 export type FilterTab = 'all' | 'expense' | 'income' | 'credit';
-export type ActiveView = 'dashboard' | 'savings' | 'notes' | 'credit' | 'insights';
+export type ActiveView =
+  | 'dashboard'
+  | 'savings'
+  | 'notes'
+  | 'credit'
+  | 'insights'
+  | 'settings';
 export type AccentColor = 'crimson' | 'emerald' | 'indigo' | 'amber' | 'violet' | 'teal';
 
 export interface CustomCategory {
@@ -22,6 +28,14 @@ export interface QuickShortcut {
   amount: number;
   category: string;
   type: 'expense' | 'income';
+  accountId?: string;
+}
+
+export interface DashboardWidgetsConfig {
+  showCountdown: boolean;
+  showQuickShortcuts: boolean;
+  showScratchpad: boolean;
+  showDailyCheckIn: boolean;
 }
 
 export interface PersonalCountdown {
@@ -193,6 +207,10 @@ export interface AppSettings {
   quickShortcuts: QuickShortcut[];
   countdown: PersonalCountdown;
   quickScratchpad: string;
+  onboardingComplete: boolean;
+  showHeaderQuickSwitchers: boolean;
+  autoPrivacyOnLaunch: boolean;
+  dashboardWidgets: DashboardWidgetsConfig;
 }
 
 export interface MeroKhataBackup {

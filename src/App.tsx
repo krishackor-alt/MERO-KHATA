@@ -7,9 +7,9 @@ import {
   NotebookPen,
   PiggyBank,
   Plus,
-  Sparkles,
 } from 'lucide-react';
 import {
+  AccentColor,
   ActiveView,
   AppSettings,
   CreditItem,
@@ -23,6 +23,7 @@ import {
   RecurringBill,
   SavingsAccount,
   SavingsGoal,
+  ThemeMode,
   Transaction,
   WishlistItem,
 } from './types';
@@ -38,6 +39,7 @@ import {
   roundForCurrency,
 } from './utils/currency';
 import {
+  convertSeedDataCurrency,
   createCleanEmptyData,
   createInitialSeedData,
   DEFAULT_SETTINGS,
@@ -56,7 +58,11 @@ import {
 import { MonthlyTrackerView } from './components/MonthlyTrackerView';
 import { SavingsFutureView } from './components/SavingsFutureView';
 import { NotesJournalView } from './components/NotesJournalView';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsView } from './components/SettingsView';
+import {
+  OnboardingResult,
+  OnboardingSetup,
+} from './components/OnboardingSetup';
 import { PinLockScreen } from './components/PinLockScreen';
 
 const STORAGE_KEY = 'mero_khata_v1_state';
@@ -76,11 +82,29 @@ interface StoredAppState {
   impulseSavedTotal: number;
 }
 
-function mergeSettingsWithDefaults(partial?: Partial<AppSettings>): AppSettings {
+function mergeSettingsWithDefaults(
+  partial?: Partial<AppSettings>,
+  isExistingStorage = false
+): AppSettings {
   const s = partial || {};
   return {
     ...DEFAULT_SETTINGS,
     ...s,
+    onboardingComplete:
+      typeof s.onboardingComplete === 'boolean'
+        ? s.onboardingComplete
+        : isExistingStorage,
+    showHeaderQuickSwitchers:
+      typeof s.showHeaderQuickSwitchers === 'boolean'
+        ? s.showHeaderQuickSwitchers
+        : DEFAULT_SETTINGS.showHeaderQuickSwitchers,
+    autoPrivacyOnLaunch:
+      typeof s.autoPrivacyOnLaunch === 'boolean'
+        ? s.autoPrivacyOnLaunch
+        : DEFAULT_SETTINGS.autoPrivacyOnLaunch,
+    dashboardWidgets: s.dashboardWidgets
+      ? { ...DEFAULT_SETTINGS.dashboardWidgets, ...s.dashboardWidgets }
+      : { ...DEFAULT_SETTINGS.dashboardWidgets },
     exchangeRatesToNPR: {
       ...DEFAULT_SETTINGS.exchangeRatesToNPR,
       ...(s.exchangeRatesToNPR || {}),
@@ -114,8 +138,12 @@ function loadInitialState(): StoredAppState {
         Array.isArray(parsed.creditLedger) &&
         parsed.kharchaPlan
       ) {
+        const mergedSettings = mergeSettingsWithDefaults(parsed.settings, true);
+        if (mergedSettings.autoPrivacyOnLaunch) {
+          mergedSettings.privacyMode = true;
+        }
         return {
-          settings: mergeSettingsWithDefaults(parsed.settings),
+          settings: mergedSettings,
           transactions: parsed.transactions,
           creditLedger: parsed.creditLedger,
           kharchaPlan: parsed.kharchaPlan,
@@ -146,10 +174,10 @@ function loadInitialState(): StoredAppState {
       }
     }
   } catch {
-    // Fallback to initial seed data if localStorage is unavailable or corrupted
+    // Fallback to initial state if localStorage is unavailable or corrupted
   }
   return {
-    settings: mergeSettingsWithDefaults(),
+    settings: mergeSettingsWithDefaults(undefined, false),
     ...seed,
   };
 }
@@ -178,6 +206,8 @@ export const App: React.FC = () => {
     loadInitialState()
   );
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
+  const [previousView, setPreviousView] =
+    useState<Exclude<ActiveView, 'settings'>>('dashboard');
   const [insightsTab, setInsightsTab] = useState<'planner' | 'tracker'>(
     'planner'
   );
@@ -188,11 +218,10 @@ export const App: React.FC = () => {
     () => !appState.settings.pinHash
   );
 
-  // Modals
+  // Add / Edit Entry Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalMode, setAddModalMode] = useState<'manual' | 'smart'>('manual');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const {
     settings,
@@ -244,6 +273,28 @@ export const App: React.FC = () => {
   const cycleTransactions = useMemo(() => {
     return transactions.filter((tx) => isDateInCycle(tx.date, cycleWindow));
   }, [transactions, cycleWindow]);
+
+  // Navigation helpers (preserving previous non-settings view)
+  const navigateTo = (view: ActiveView) => {
+    if (view === 'settings') {
+      if (activeView !== 'settings') {
+        setPreviousView(activeView);
+      }
+      setActiveView('settings');
+    } else {
+      setPreviousView(view);
+      setActiveView(view);
+    }
+  };
+
+  const toggleSettingsView = () => {
+    if (activeView === 'settings') {
+      setActiveView(previousView);
+    } else {
+      setPreviousView(activeView);
+      setActiveView('settings');
+    }
+  };
 
   // Global Currency Switcher: converts ALL monetary values atomically
   const handleCurrencyChange = (newCurrency: CurrencyCode) => {
@@ -316,26 +367,76 @@ export const App: React.FC = () => {
   const handleUpdateSettings = (partial: Partial<AppSettings>) => {
     setAppState((prev) => ({
       ...prev,
-      settings: mergeSettingsWithDefaults({ ...prev.settings, ...partial }),
+      settings: mergeSettingsWithDefaults({ ...prev.settings, ...partial }, true),
     }));
+  };
+
+  const handleUpdateExchangeRates = (rates: Record<CurrencyCode, number>) => {
+    handleUpdateSettings({ exchangeRatesToNPR: rates });
+  };
+
+  const handlePreviewThemeAccent = (
+    theme: ThemeMode,
+    accentColor: AccentColor
+  ) => {
+    handleUpdateSettings({ theme, accentColor });
+  };
+
+  const handleCompleteOnboarding = (result: OnboardingResult) => {
+    setAppState((prev) => {
+      const rates = prev.settings.exchangeRatesToNPR;
+      const baseShortcuts = DEFAULT_SETTINGS.quickShortcuts.map((qs) => ({
+        ...qs,
+        amount: convertCurrency(qs.amount, 'NPR', result.currency, rates),
+        accountId: result.startWithDemo ? qs.accountId : undefined,
+      }));
+
+      const nextData = result.startWithDemo
+        ? convertSeedDataCurrency(
+            createInitialSeedData(),
+            result.currency,
+            rates
+          )
+        : createCleanEmptyData();
+
+      return {
+        settings: {
+          ...prev.settings,
+          onboardingComplete: true,
+          profileName: result.profileName,
+          personalMotto: result.personalMotto,
+          theme: result.theme,
+          accentColor: result.accentColor,
+          currency: result.currency,
+          calendar: result.calendar,
+          salaryCycleDay: result.salaryCycleDay,
+          monthlyBudgetLimit: roundForCurrency(
+            result.monthlyBudgetLimit,
+            result.currency
+          ),
+          quickShortcuts: baseShortcuts,
+          quickScratchpad: '',
+        },
+        ...nextData,
+      };
+    });
+    setCycleOffset(0);
+    setActiveView('dashboard');
+  };
+
+  const handleSkipOnboarding = () => {
+    handleUpdateSettings({ onboardingComplete: true });
+    setActiveView('dashboard');
+  };
+
+  const handleRerunOnboarding = () => {
+    handleUpdateSettings({ onboardingComplete: false });
   };
 
   const handleCalendarToggle = () => {
     handleUpdateSettings({
       calendar: settings.calendar === 'BS' ? 'AD' : 'BS',
     });
-  };
-
-  const handleThemeToggle = () => {
-    handleUpdateSettings({
-      theme: settings.theme === 'dark' ? 'light' : 'dark',
-    });
-  };
-
-  const handleSalaryCycleDayChange = (day: number) => {
-    const safeDay = Math.max(1, Math.min(31, Math.round(day || 1)));
-    setCycleOffset(0);
-    handleUpdateSettings({ salaryCycleDay: safeDay });
   };
 
   const handleBudgetLimitChange = (limit: number) => {
@@ -357,7 +458,6 @@ export const App: React.FC = () => {
         const existingTx = prev.transactions.find((t) => t.id === existingId);
         if (!existingTx) return prev;
 
-        // Reverse previous account effect if applicable
         if (existingTx.accountId && existingTx.type !== 'credit') {
           const reverseDelta =
             existingTx.type === 'income'
@@ -372,7 +472,6 @@ export const App: React.FC = () => {
           );
         }
 
-        // Apply new account effect if applicable
         if (payload.accountId && payload.type !== 'credit') {
           const applyDelta =
             payload.type === 'income' ? payload.amount : -payload.amount;
@@ -468,7 +567,6 @@ export const App: React.FC = () => {
         };
       }
 
-      // Brand-new transaction
       const newTxId = `tx-${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 6)}`;
@@ -573,25 +671,40 @@ export const App: React.FC = () => {
     });
   };
 
-  // 1-Tap Quick-Spend Shortcut Handler (returns txId for Undo toast)
+  // 1-Tap Quick-Spend Shortcut Handler (syncs wallet balance if accountId linked)
   const handleQuickShortcutTrigger = (shortcut: QuickShortcut): string => {
     const newTxId = `tx-qs-${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 5)}`;
     const today = toISODate();
-    const newTx: Transaction = {
-      id: newTxId,
-      type: shortcut.type,
-      amount: roundForCurrency(shortcut.amount, settings.currency),
-      category: shortcut.category,
-      description: `${shortcut.emoji} ${shortcut.label}`,
-      date: today,
-      createdAt: today,
-    };
-    setAppState((prev) => ({
-      ...prev,
-      transactions: [newTx, ...prev.transactions],
-    }));
+    const roundedAmt = roundForCurrency(shortcut.amount, settings.currency);
+
+    setAppState((prev) => {
+      const newTx: Transaction = {
+        id: newTxId,
+        type: shortcut.type,
+        amount: roundedAmt,
+        category: shortcut.category,
+        description: `${shortcut.emoji} ${shortcut.label}`,
+        date: today,
+        accountId: shortcut.accountId,
+        createdAt: today,
+      };
+      const delta = shortcut.type === 'income' ? roundedAmt : -roundedAmt;
+      const nextAccounts = applyAccountDelta(
+        prev.savingsAccounts,
+        shortcut.accountId,
+        delta,
+        today,
+        prev.settings.currency
+      );
+      return {
+        ...prev,
+        transactions: [newTx, ...prev.transactions],
+        savingsAccounts: nextAccounts,
+      };
+    });
+
     return newTxId;
   };
 
@@ -1168,7 +1281,7 @@ export const App: React.FC = () => {
   const handleRestoreBackup = (backup: MeroKhataBackup) => {
     const seed = createInitialSeedData();
     setAppState({
-      settings: mergeSettingsWithDefaults(backup.settings),
+      settings: mergeSettingsWithDefaults(backup.settings, true),
       transactions: backup.transactions,
       creditLedger: backup.creditLedger,
       kharchaPlan: backup.kharchaPlan || seed.kharchaPlan,
@@ -1208,16 +1321,23 @@ export const App: React.FC = () => {
   };
 
   const handleResetDemoData = () => {
-    const seed = createInitialSeedData();
-    setAppState((prev) => ({
-      settings: mergeSettingsWithDefaults({
-        theme: prev.settings.theme,
-        accentColor: prev.settings.accentColor,
-        profileName: prev.settings.profileName,
-        pinHash: prev.settings.pinHash,
-      }),
-      ...seed,
-    }));
+    setAppState((prev) => {
+      const convertedSeed = convertSeedDataCurrency(
+        createInitialSeedData(),
+        prev.settings.currency,
+        prev.settings.exchangeRatesToNPR
+      );
+      return {
+        settings: mergeSettingsWithDefaults(
+          {
+            ...prev.settings,
+            onboardingComplete: true,
+          },
+          true
+        ),
+        ...convertedSeed,
+      };
+    });
     setCycleOffset(0);
   };
 
@@ -1238,8 +1358,20 @@ export const App: React.FC = () => {
     );
   }
 
+  // First-Time Personal Setup Gate
+  if (!settings.onboardingComplete) {
+    return (
+      <OnboardingSetup
+        initialSettings={settings}
+        onPreviewThemeAccent={handlePreviewThemeAccent}
+        onComplete={handleCompleteOnboarding}
+        onSkip={handleSkipOnboarding}
+      />
+    );
+  }
+
   const navItems: Array<{
-    id: ActiveView;
+    id: Exclude<ActiveView, 'settings'>;
     label: string;
     shortLabel: string;
     nepali: string;
@@ -1286,17 +1418,17 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 sm:pb-10">
-      {/* Top Global Header */}
+      {/* Clean Minimal Top Header */}
       <Header
         settings={settings}
+        isSettingsOpen={activeView === 'settings'}
         onCurrencyChange={handleCurrencyChange}
         onCalendarToggle={handleCalendarToggle}
-        onThemeToggle={handleThemeToggle}
         onTogglePrivacy={() =>
           handleUpdateSettings({ privacyMode: !settings.privacyMode })
         }
         onLockNow={() => setIsUnlocked(false)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onToggleSettings={toggleSettingsView}
         onOpenAddModal={(mode = 'manual') => {
           setEditingTx(null);
           setAddModalMode(mode);
@@ -1316,7 +1448,7 @@ export const App: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveView(item.id)}
+                onClick={() => navigateTo(item.id)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-2 ${
                   active
                     ? 'bg-crimson-600 text-white shadow-sm shadow-crimson-600/20'
@@ -1362,7 +1494,6 @@ export const App: React.FC = () => {
             creditLedger={creditLedger}
             dailyCheckIns={dailyCheckIns}
             onCycleOffsetChange={setCycleOffset}
-            onSalaryCycleDayChange={handleSalaryCycleDayChange}
             onBudgetLimitChange={handleBudgetLimitChange}
             onOpenAddModal={(mode = 'manual') => {
               setEditingTx(null);
@@ -1381,12 +1512,8 @@ export const App: React.FC = () => {
             }
             onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
             onSaveDailyCheckIn={handleSaveDailyCheckIn}
-            onExportBackup={handleExportBackup}
-            onRestoreBackup={handleRestoreBackup}
-            onStartFresh={handleStartFresh}
-            onResetDemoData={handleResetDemoData}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onNavigateToView={setActiveView}
+            onOpenSettings={() => navigateTo('settings')}
+            onNavigateToView={navigateTo}
           />
         )}
 
@@ -1443,13 +1570,12 @@ export const App: React.FC = () => {
             onAddCreditItem={handleAddCreditItem}
             onRecordPayment={handleRecordCreditPayment}
             onDeleteCreditItem={handleDeleteCreditItem}
-            onNavigateToDashboard={() => setActiveView('dashboard')}
+            onNavigateToDashboard={() => navigateTo('dashboard')}
           />
         )}
 
         {activeView === 'insights' && (
           <div className="space-y-5">
-            {/* Internal Pill Switcher: Kharcha Planner vs Monthly Tracker */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1501,37 +1627,43 @@ export const App: React.FC = () => {
             )}
           </div>
         )}
+
+        {activeView === 'settings' && (
+          <SettingsView
+            settings={settings}
+            savingsAccounts={savingsAccounts}
+            allTransactions={transactions}
+            onBack={() => setActiveView(previousView)}
+            onUpdateSettings={handleUpdateSettings}
+            onCurrencyChange={handleCurrencyChange}
+            onUpdateExchangeRates={handleUpdateExchangeRates}
+            onExportBackup={handleExportBackup}
+            onRestoreBackup={handleRestoreBackup}
+            onStartFresh={handleStartFresh}
+            onResetDemoData={handleResetDemoData}
+            onRerunOnboarding={handleRerunOnboarding}
+          />
+        )}
       </main>
 
-      {/* Mobile Floating Smart Add & Add Buttons */}
-      <div className="sm:hidden fixed right-4 bottom-20 z-30 flex flex-col gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setEditingTx(null);
-            setAddModalMode('smart');
-            setIsAddModalOpen(true);
-          }}
-          className="w-11 h-11 rounded-full bg-amber-500 text-white shadow-lg shadow-amber-500/30 flex items-center justify-center"
-          aria-label="Open Smart Add"
-          title="Smart Add"
-        >
-          <Sparkles className="w-5 h-5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingTx(null);
-            setAddModalMode('manual');
-            setIsAddModalOpen(true);
-          }}
-          className="w-12 h-12 rounded-full bg-crimson-600 text-white shadow-lg shadow-crimson-600/40 flex items-center justify-center"
-          aria-label="Add Entry"
-          title="Add Entry"
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-      </div>
+      {/* Single Clean Mobile + FAB (hidden in Settings) */}
+      {activeView !== 'settings' && (
+        <div className="sm:hidden fixed right-4 bottom-20 z-30">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTx(null);
+              setAddModalMode('manual');
+              setIsAddModalOpen(true);
+            }}
+            className="w-12 h-12 rounded-full bg-crimson-600 hover:bg-crimson-700 active:scale-95 text-white shadow-lg shadow-crimson-600/40 flex items-center justify-center transition"
+            aria-label="Add Entry"
+            title="Add Entry (Manual or Smart Add)"
+          >
+            <Plus className="w-6 h-6" />
+          </button>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation Bar (5 Tabs) */}
       <nav
@@ -1545,7 +1677,7 @@ export const App: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveView(item.id)}
+                onClick={() => navigateTo(item.id)}
                 className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 relative transition ${
                   active
                     ? 'text-crimson-600 dark:text-crimson-400 font-bold'
@@ -1579,19 +1711,6 @@ export const App: React.FC = () => {
           setEditingTx(null);
         }}
         onSave={handleSaveTransaction}
-      />
-
-      {/* Personalization & Security Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        settings={settings}
-        onClose={() => setIsSettingsOpen(false)}
-        onUpdateSettings={handleUpdateSettings}
-        onCurrencyChange={handleCurrencyChange}
-        onExportBackup={handleExportBackup}
-        onRestoreBackup={handleRestoreBackup}
-        onStartFresh={handleStartFresh}
-        onResetDemoData={handleResetDemoData}
       />
     </div>
   );

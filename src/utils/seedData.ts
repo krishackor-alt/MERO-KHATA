@@ -1,6 +1,7 @@
 import {
   AppSettings,
   CreditItem,
+  CurrencyCode,
   DailyCheckIn,
   FutureCost,
   KharchaPlan,
@@ -12,7 +13,7 @@ import {
   WishlistItem,
 } from '../types';
 import { addDaysMidnight, toISODate } from './calendar';
-import { DEFAULT_RATES_TO_NPR } from './currency';
+import { convertCurrency, DEFAULT_RATES_TO_NPR } from './currency';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   currency: 'NPR',
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       amount: 150,
       category: 'Food & Dining',
       type: 'expense',
+      accountId: 'acc-cash',
     },
     {
       id: 'qs-commute',
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       amount: 200,
       category: 'Transport',
       type: 'expense',
+      accountId: 'acc-cash',
     },
     {
       id: 'qs-lunch',
@@ -52,6 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       amount: 450,
       category: 'Food & Dining',
       type: 'expense',
+      accountId: 'acc-wallet',
     },
     {
       id: 'qs-groceries',
@@ -60,6 +64,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       amount: 1000,
       category: 'Groceries',
       type: 'expense',
+      accountId: 'acc-wallet',
     },
   ],
   countdown: {
@@ -69,6 +74,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
     targetDate: toISODate(addDaysMidnight(toISODate(), 21)),
   },
   quickScratchpad: '',
+  onboardingComplete: false,
+  showHeaderQuickSwitchers: false,
+  autoPrivacyOnLaunch: false,
+  dashboardWidgets: {
+    showCountdown: true,
+    showQuickShortcuts: true,
+    showScratchpad: true,
+    showDailyCheckIn: true,
+  },
 };
 
 export interface FullPersonalSeedData {
@@ -432,5 +446,66 @@ export function createCleanEmptyData(): FullPersonalSeedData {
     notes: [],
     dailyCheckIns: [],
     impulseSavedTotal: 0,
+  };
+}
+
+/**
+ * Converts a freshly created NPR seed dataset into the chosen onboarding currency
+ * cleanly in a single pass without double-conversion.
+ */
+export function convertSeedDataCurrency(
+  seed: FullPersonalSeedData,
+  targetCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number> = DEFAULT_RATES_TO_NPR
+): FullPersonalSeedData {
+  if (targetCurrency === 'NPR') return seed;
+  const conv = (val: number) =>
+    convertCurrency(val, 'NPR', targetCurrency, rates);
+
+  return {
+    transactions: seed.transactions.map((tx) => ({
+      ...tx,
+      amount: conv(tx.amount),
+    })),
+    creditLedger: seed.creditLedger.map((cr) => ({
+      ...cr,
+      totalAmount: conv(cr.totalAmount),
+      paidAmount: conv(cr.paidAmount),
+      payments: cr.payments.map((p) => ({
+        ...p,
+        amount: conv(p.amount),
+      })),
+    })),
+    kharchaPlan: {
+      expectedMonthlyIncome: conv(seed.kharchaPlan.expectedMonthlyIncome),
+      categoryEstimates: seed.kharchaPlan.categoryEstimates.map((est) => ({
+        ...est,
+        estimatedAmount: conv(est.estimatedAmount),
+      })),
+    },
+    savingsAccounts: seed.savingsAccounts.map((acc) => ({
+      ...acc,
+      balance: conv(acc.balance),
+    })),
+    savingsGoals: seed.savingsGoals.map((goal) => ({
+      ...goal,
+      targetAmount: conv(goal.targetAmount),
+      currentAmount: conv(goal.currentAmount),
+    })),
+    futureCosts: seed.futureCosts.map((fc) => ({
+      ...fc,
+      estimatedAmount: conv(fc.estimatedAmount),
+    })),
+    recurringBills: seed.recurringBills.map((bill) => ({
+      ...bill,
+      amount: conv(bill.amount),
+    })),
+    wishlist: seed.wishlist.map((w) => ({
+      ...w,
+      estimatedPrice: conv(w.estimatedPrice),
+    })),
+    notes: seed.notes,
+    dailyCheckIns: seed.dailyCheckIns,
+    impulseSavedTotal: conv(seed.impulseSavedTotal),
   };
 }
