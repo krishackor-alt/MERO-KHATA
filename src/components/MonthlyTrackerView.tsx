@@ -34,7 +34,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
   allTransactions,
   onCycleOffsetChange,
 }) => {
-  const { currency, calendar } = settings;
+  const { currency, calendar, privacyMode, customCategories } = settings;
   const cycleLabel = formatCycleRangeLabel(cycleWindow, calendar);
 
   // Category Breakdown (Expenses + Payable Credit purchases in active cycle)
@@ -57,7 +57,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
 
     const items = Array.from(totals.entries())
       .map(([category, data]) => {
-        const meta = getCategoryMeta(category);
+        const meta = getCategoryMeta(category, customCategories);
         const pct = grandTotal > 0 ? (data.amount / grandTotal) * 100 : 0;
         return {
           category,
@@ -73,7 +73,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
       .sort((a, b) => b.amount - a.amount);
 
     return { items, grandTotal };
-  }, [cycleTransactions]);
+  }, [cycleTransactions, customCategories]);
 
   // Weekly Spending Bars (Week 1 to Week 5 of the active Salary Cycle)
   const weeklyBars = useMemo(() => {
@@ -212,7 +212,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
             </span>
           </span>
           <span className="text-slate-500 dark:text-slate-400 font-semibold">
-            Daily Avg Spend: {formatCurrency(dailyAverageSpend, currency)}/day
+            Daily Avg Spend: {formatCurrency(dailyAverageSpend, currency, { privacyMode })}/day
           </span>
         </div>
       </div>
@@ -265,11 +265,11 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
                   <div className="flex items-center gap-3">
                     {week.income > 0 && (
                       <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                        In: +{formatCurrency(week.income, currency)}
+                        In: +{formatCurrency(week.income, currency, { privacyMode })}
                       </span>
                     )}
                     <span className="font-bold text-slate-900 dark:text-white">
-                      Spend: {formatCurrency(totalOut, currency)}
+                      Spend: {formatCurrency(totalOut, currency, { privacyMode })}
                     </span>
                   </div>
                 </div>
@@ -281,7 +281,8 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
                       style={{ width: `${Math.max(2, expensePct)}%` }}
                       title={`Cash Expense: ${formatCurrency(
                         week.expense,
-                        currency
+                        currency,
+                        { privacyMode }
                       )}`}
                     />
                   )}
@@ -291,7 +292,8 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
                       style={{ width: `${Math.max(2, creditPct)}%` }}
                       title={`Credit / Udharo: ${formatCurrency(
                         week.credit,
-                        currency
+                        currency,
+                        { privacyMode }
                       )}`}
                     />
                   )}
@@ -299,8 +301,8 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
 
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span>
-                    Cash: {formatCurrency(week.expense, currency)} • Credit:{' '}
-                    {formatCurrency(week.credit, currency)}
+                    Cash: {formatCurrency(week.expense, currency, { privacyMode })} • Credit:{' '}
+                    {formatCurrency(week.credit, currency, { privacyMode })}
                   </span>
                   <span>
                     {week.count} {week.count === 1 ? 'entry' : 'entries'}
@@ -324,7 +326,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Total Cycle Outflow:{' '}
                 <strong>
-                  {formatCurrency(categoryBreakdown.grandTotal, currency)}
+                  {formatCurrency(categoryBreakdown.grandTotal, currency, { privacyMode })}
                 </strong>
               </p>
             </div>
@@ -344,7 +346,8 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
                 }}
                 title={`${cat.category}: ${formatCurrency(
                   cat.amount,
-                  currency
+                  currency,
+                  { privacyMode }
                 )} (${cat.pct.toFixed(1)}%)`}
               />
             ))}
@@ -381,7 +384,7 @@ export const MonthlyTrackerView: React.FC<MonthlyTrackerViewProps> = ({
 
                   <div className="text-right shrink-0">
                     <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                      {formatCurrency(cat.amount, currency)}
+                      {formatCurrency(cat.amount, currency, { privacyMode })}
                     </p>
                     <p className="text-[11px] font-semibold text-crimson-600 dark:text-rose-400">
                       {cat.pct.toFixed(1)}%

@@ -4,6 +4,8 @@ import {
   ClipboardList,
   HandCoins,
   LayoutDashboard,
+  NotebookPen,
+  PiggyBank,
   Plus,
   Sparkles,
 } from 'lucide-react';
@@ -12,9 +14,17 @@ import {
   AppSettings,
   CreditItem,
   CurrencyCode,
+  DailyCheckIn,
+  FutureCost,
   KharchaPlan,
   MeroKhataBackup,
+  PersonalNote,
+  QuickShortcut,
+  RecurringBill,
+  SavingsAccount,
+  SavingsGoal,
   Transaction,
+  WishlistItem,
 } from './types';
 import {
   addDaysMidnight,
@@ -22,8 +32,16 @@ import {
   isDateInCycle,
   toISODate,
 } from './utils/calendar';
-import { convertCurrency, roundForCurrency } from './utils/currency';
-import { createInitialSeedData, DEFAULT_SETTINGS } from './utils/seedData';
+import {
+  ACCENT_THEMES,
+  convertCurrency,
+  roundForCurrency,
+} from './utils/currency';
+import {
+  createCleanEmptyData,
+  createInitialSeedData,
+  DEFAULT_SETTINGS,
+} from './utils/seedData';
 import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import {
@@ -36,6 +54,10 @@ import {
   NewCreditLedgerPayload,
 } from './components/CreditLedgerView';
 import { MonthlyTrackerView } from './components/MonthlyTrackerView';
+import { SavingsFutureView } from './components/SavingsFutureView';
+import { NotesJournalView } from './components/NotesJournalView';
+import { SettingsModal } from './components/SettingsModal';
+import { PinLockScreen } from './components/PinLockScreen';
 
 const STORAGE_KEY = 'mero_khata_v1_state';
 
@@ -44,9 +66,43 @@ interface StoredAppState {
   transactions: Transaction[];
   creditLedger: CreditItem[];
   kharchaPlan: KharchaPlan;
+  savingsAccounts: SavingsAccount[];
+  savingsGoals: SavingsGoal[];
+  futureCosts: FutureCost[];
+  recurringBills: RecurringBill[];
+  wishlist: WishlistItem[];
+  notes: PersonalNote[];
+  dailyCheckIns: DailyCheckIn[];
+  impulseSavedTotal: number;
+}
+
+function mergeSettingsWithDefaults(partial?: Partial<AppSettings>): AppSettings {
+  const s = partial || {};
+  return {
+    ...DEFAULT_SETTINGS,
+    ...s,
+    exchangeRatesToNPR: {
+      ...DEFAULT_SETTINGS.exchangeRatesToNPR,
+      ...(s.exchangeRatesToNPR || {}),
+    },
+    visibleCurrencies:
+      Array.isArray(s.visibleCurrencies) && s.visibleCurrencies.length > 0
+        ? s.visibleCurrencies
+        : DEFAULT_SETTINGS.visibleCurrencies,
+    customCategories: Array.isArray(s.customCategories)
+      ? s.customCategories
+      : DEFAULT_SETTINGS.customCategories,
+    quickShortcuts: Array.isArray(s.quickShortcuts)
+      ? s.quickShortcuts
+      : DEFAULT_SETTINGS.quickShortcuts,
+    countdown: s.countdown
+      ? { ...DEFAULT_SETTINGS.countdown, ...s.countdown }
+      : DEFAULT_SETTINGS.countdown,
+  };
 }
 
 function loadInitialState(): StoredAppState {
+  const seed = createInitialSeedData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -59,21 +115,62 @@ function loadInitialState(): StoredAppState {
         parsed.kharchaPlan
       ) {
         return {
-          settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+          settings: mergeSettingsWithDefaults(parsed.settings),
           transactions: parsed.transactions,
           creditLedger: parsed.creditLedger,
           kharchaPlan: parsed.kharchaPlan,
+          savingsAccounts: Array.isArray(parsed.savingsAccounts)
+            ? parsed.savingsAccounts
+            : seed.savingsAccounts,
+          savingsGoals: Array.isArray(parsed.savingsGoals)
+            ? parsed.savingsGoals
+            : seed.savingsGoals,
+          futureCosts: Array.isArray(parsed.futureCosts)
+            ? parsed.futureCosts
+            : seed.futureCosts,
+          recurringBills: Array.isArray(parsed.recurringBills)
+            ? parsed.recurringBills
+            : seed.recurringBills,
+          wishlist: Array.isArray(parsed.wishlist)
+            ? parsed.wishlist
+            : seed.wishlist,
+          notes: Array.isArray(parsed.notes) ? parsed.notes : seed.notes,
+          dailyCheckIns: Array.isArray(parsed.dailyCheckIns)
+            ? parsed.dailyCheckIns
+            : seed.dailyCheckIns,
+          impulseSavedTotal:
+            typeof parsed.impulseSavedTotal === 'number'
+              ? parsed.impulseSavedTotal
+              : 0,
         };
       }
     }
   } catch {
     // Fallback to initial seed data if localStorage is unavailable or corrupted
   }
-  const seed = createInitialSeedData();
   return {
-    settings: { ...DEFAULT_SETTINGS },
+    settings: mergeSettingsWithDefaults(),
     ...seed,
   };
+}
+
+function applyAccountDelta(
+  accounts: SavingsAccount[],
+  accountId: string | undefined,
+  delta: number,
+  todayISO: string,
+  currency: CurrencyCode
+): SavingsAccount[] {
+  if (!accountId || delta === 0) return accounts;
+  return accounts.map((acc) =>
+    acc.id === accountId
+      ? {
+          ...acc,
+          balance: roundForCurrency(acc.balance + delta, currency),
+          updatedAt: todayISO,
+        }
+      : acc
+  );
 }
 
 export const App: React.FC = () => {
@@ -81,14 +178,36 @@ export const App: React.FC = () => {
     loadInitialState()
   );
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
+  const [insightsTab, setInsightsTab] = useState<'planner' | 'tracker'>(
+    'planner'
+  );
   const [cycleOffset, setCycleOffset] = useState<number>(0);
 
-  // Add / Edit Modal state
+  // PIN Lock state
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(
+    () => !appState.settings.pinHash
+  );
+
+  // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalMode, setAddModalMode] = useState<'manual' | 'smart'>('manual');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const { settings, transactions, creditLedger, kharchaPlan } = appState;
+  const {
+    settings,
+    transactions,
+    creditLedger,
+    kharchaPlan,
+    savingsAccounts,
+    savingsGoals,
+    futureCosts,
+    recurringBills,
+    wishlist,
+    notes,
+    dailyCheckIns,
+    impulseSavedTotal,
+  } = appState;
 
   // Persist state to localStorage
   useEffect(() => {
@@ -99,7 +218,7 @@ export const App: React.FC = () => {
     }
   }, [appState]);
 
-  // Apply Dark/Light theme class to <html>
+  // Apply Dark/Light theme class + Accent Color attribute + Theme meta color
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -107,19 +226,26 @@ export const App: React.FC = () => {
     } else {
       root.classList.remove('dark');
     }
-  }, [settings.theme]);
+    root.setAttribute('data-accent', settings.accentColor || 'crimson');
 
-  // Compute current Salary Cycle Window with midnight-normalized day counts
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        ACCENT_THEMES[settings.accentColor]?.hex || '#dc143c'
+      );
+    }
+  }, [settings.theme, settings.accentColor]);
+
   const cycleWindow = useMemo(() => {
     return getSalaryCycleWindow(settings.salaryCycleDay, cycleOffset);
   }, [settings.salaryCycleDay, cycleOffset]);
 
-  // Filter transactions belonging to the active salary cycle
   const cycleTransactions = useMemo(() => {
     return transactions.filter((tx) => isDateInCycle(tx.date, cycleWindow));
   }, [transactions, cycleWindow]);
 
-  // Global Currency Switcher: converts all stored monetary values cleanly
+  // Global Currency Switcher: converts ALL monetary values atomically
   const handleCurrencyChange = (newCurrency: CurrencyCode) => {
     if (newCurrency === settings.currency) return;
 
@@ -129,103 +255,141 @@ export const App: React.FC = () => {
       const conv = (val: number) =>
         convertCurrency(val, fromCurrency, newCurrency, rates);
 
-      const convertedTransactions = prev.transactions.map((tx) => ({
-        ...tx,
-        amount: conv(tx.amount),
-      }));
-
-      const convertedCreditLedger = prev.creditLedger.map((cr) => ({
-        ...cr,
-        totalAmount: conv(cr.totalAmount),
-        paidAmount: conv(cr.paidAmount),
-        payments: cr.payments.map((p) => ({
-          ...p,
-          amount: conv(p.amount),
-        })),
-      }));
-
-      const convertedPlan: KharchaPlan = {
-        expectedMonthlyIncome: conv(prev.kharchaPlan.expectedMonthlyIncome),
-        categoryEstimates: prev.kharchaPlan.categoryEstimates.map((est) => ({
-          ...est,
-          estimatedAmount: conv(est.estimatedAmount),
-        })),
-      };
-
       return {
         settings: {
           ...prev.settings,
           currency: newCurrency,
           monthlyBudgetLimit: conv(prev.settings.monthlyBudgetLimit),
+          quickShortcuts: prev.settings.quickShortcuts.map((qs) => ({
+            ...qs,
+            amount: conv(qs.amount),
+          })),
         },
-        transactions: convertedTransactions,
-        creditLedger: convertedCreditLedger,
-        kharchaPlan: convertedPlan,
+        transactions: prev.transactions.map((tx) => ({
+          ...tx,
+          amount: conv(tx.amount),
+        })),
+        creditLedger: prev.creditLedger.map((cr) => ({
+          ...cr,
+          totalAmount: conv(cr.totalAmount),
+          paidAmount: conv(cr.paidAmount),
+          payments: cr.payments.map((p) => ({
+            ...p,
+            amount: conv(p.amount),
+          })),
+        })),
+        kharchaPlan: {
+          expectedMonthlyIncome: conv(prev.kharchaPlan.expectedMonthlyIncome),
+          categoryEstimates: prev.kharchaPlan.categoryEstimates.map((est) => ({
+            ...est,
+            estimatedAmount: conv(est.estimatedAmount),
+          })),
+        },
+        savingsAccounts: prev.savingsAccounts.map((acc) => ({
+          ...acc,
+          balance: conv(acc.balance),
+        })),
+        savingsGoals: prev.savingsGoals.map((goal) => ({
+          ...goal,
+          targetAmount: conv(goal.targetAmount),
+          currentAmount: conv(goal.currentAmount),
+        })),
+        futureCosts: prev.futureCosts.map((fc) => ({
+          ...fc,
+          estimatedAmount: conv(fc.estimatedAmount),
+        })),
+        recurringBills: prev.recurringBills.map((bill) => ({
+          ...bill,
+          amount: conv(bill.amount),
+        })),
+        wishlist: prev.wishlist.map((w) => ({
+          ...w,
+          estimatedPrice: conv(w.estimatedPrice),
+        })),
+        notes: prev.notes,
+        dailyCheckIns: prev.dailyCheckIns,
+        impulseSavedTotal: conv(prev.impulseSavedTotal),
       };
     });
   };
 
-  const handleCalendarToggle = () => {
+  const handleUpdateSettings = (partial: Partial<AppSettings>) => {
     setAppState((prev) => ({
       ...prev,
-      settings: {
-        ...prev.settings,
-        calendar: prev.settings.calendar === 'BS' ? 'AD' : 'BS',
-      },
+      settings: mergeSettingsWithDefaults({ ...prev.settings, ...partial }),
     }));
   };
 
+  const handleCalendarToggle = () => {
+    handleUpdateSettings({
+      calendar: settings.calendar === 'BS' ? 'AD' : 'BS',
+    });
+  };
+
   const handleThemeToggle = () => {
-    setAppState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        theme: prev.settings.theme === 'dark' ? 'light' : 'dark',
-      },
-    }));
+    handleUpdateSettings({
+      theme: settings.theme === 'dark' ? 'light' : 'dark',
+    });
   };
 
   const handleSalaryCycleDayChange = (day: number) => {
     const safeDay = Math.max(1, Math.min(31, Math.round(day || 1)));
     setCycleOffset(0);
-    setAppState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        salaryCycleDay: safeDay,
-      },
-    }));
+    handleUpdateSettings({ salaryCycleDay: safeDay });
   };
 
   const handleBudgetLimitChange = (limit: number) => {
-    setAppState((prev) => ({
-      ...prev,
-      settings: {
-        ...prev.settings,
-        monthlyBudgetLimit: roundForCurrency(limit, prev.settings.currency),
-      },
-    }));
+    handleUpdateSettings({
+      monthlyBudgetLimit: roundForCurrency(limit, settings.currency),
+    });
   };
 
-  // Add or Edit Transaction (with Two-Way Credit Ledger Sync)
+  // Add or Edit Transaction (with Two-Way Credit Ledger Sync + Optional Account Sync)
   const handleSaveTransaction = (
     payload: NewTransactionPayload,
     existingId?: string
   ) => {
     setAppState((prev) => {
       const nowISO = toISODate();
+      let nextAccounts = prev.savingsAccounts;
 
       if (existingId) {
-        // Editing an existing transaction
         const existingTx = prev.transactions.find((t) => t.id === existingId);
         if (!existingTx) return prev;
+
+        // Reverse previous account effect if applicable
+        if (existingTx.accountId && existingTx.type !== 'credit') {
+          const reverseDelta =
+            existingTx.type === 'income'
+              ? -existingTx.amount
+              : existingTx.amount;
+          nextAccounts = applyAccountDelta(
+            nextAccounts,
+            existingTx.accountId,
+            reverseDelta,
+            nowISO,
+            prev.settings.currency
+          );
+        }
+
+        // Apply new account effect if applicable
+        if (payload.accountId && payload.type !== 'credit') {
+          const applyDelta =
+            payload.type === 'income' ? payload.amount : -payload.amount;
+          nextAccounts = applyAccountDelta(
+            nextAccounts,
+            payload.accountId,
+            applyDelta,
+            nowISO,
+            prev.settings.currency
+          );
+        }
 
         let updatedCreditLedger = [...prev.creditLedger];
         let linkedCreditId = existingTx.linkedCreditId;
 
         if (payload.type === 'credit') {
           if (linkedCreditId) {
-            // Update existing linked credit item
             updatedCreditLedger = updatedCreditLedger.map((cr) => {
               if (cr.id !== linkedCreditId) return cr;
               const newTotal = payload.amount;
@@ -248,7 +412,6 @@ export const App: React.FC = () => {
               };
             });
           } else {
-            // Transaction changed to credit: create linked CreditItem
             linkedCreditId = `cr-${Date.now()}`;
             const newCreditItem: CreditItem = {
               id: linkedCreditId,
@@ -268,7 +431,6 @@ export const App: React.FC = () => {
             updatedCreditLedger = [newCreditItem, ...updatedCreditLedger];
           }
         } else if (linkedCreditId) {
-          // Changed from credit to cash expense/income: remove linked credit entry
           updatedCreditLedger = updatedCreditLedger.filter(
             (cr) => cr.id !== linkedCreditId
           );
@@ -284,6 +446,8 @@ export const App: React.FC = () => {
                 category: payload.category,
                 description: payload.description,
                 date: payload.date,
+                accountId:
+                  payload.type !== 'credit' ? payload.accountId : undefined,
                 creditDirection:
                   payload.type === 'credit'
                     ? payload.creditDirection
@@ -300,10 +464,11 @@ export const App: React.FC = () => {
           ...prev,
           transactions: updatedTransactions,
           creditLedger: updatedCreditLedger,
+          savingsAccounts: nextAccounts,
         };
       }
 
-      // Creating a brand-new transaction
+      // Brand-new transaction
       const newTxId = `tx-${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 6)}`;
@@ -330,6 +495,16 @@ export const App: React.FC = () => {
           linkedTransactionId: newTxId,
         };
         updatedCreditLedger = [newCreditItem, ...prev.creditLedger];
+      } else if (payload.accountId) {
+        const delta =
+          payload.type === 'income' ? payload.amount : -payload.amount;
+        nextAccounts = applyAccountDelta(
+          nextAccounts,
+          payload.accountId,
+          delta,
+          nowISO,
+          prev.settings.currency
+        );
       }
 
       const newTx: Transaction = {
@@ -339,6 +514,7 @@ export const App: React.FC = () => {
         category: payload.category,
         description: payload.description,
         date: payload.date,
+        accountId: payload.type !== 'credit' ? payload.accountId : undefined,
         creditDirection:
           payload.type === 'credit' ? payload.creditDirection : undefined,
         partyName: payload.type === 'credit' ? payload.partyName : undefined,
@@ -351,18 +527,21 @@ export const App: React.FC = () => {
         ...prev,
         transactions: [newTx, ...prev.transactions],
         creditLedger: updatedCreditLedger,
+        savingsAccounts: nextAccounts,
       };
     });
   };
 
-  // Delete Transaction (and two-way delete linked CreditItem if present)
+  // Delete Transaction (with 2-way Credit sync & Account balance reversal)
   const handleDeleteTransaction = (txId: string) => {
     setAppState((prev) => {
       const target = prev.transactions.find((t) => t.id === txId);
+      if (!target) return prev;
+
       const updatedTransactions = prev.transactions.filter(
         (t) => t.id !== txId
       );
-      const updatedCreditLedger = target?.linkedCreditId
+      const updatedCreditLedger = target.linkedCreditId
         ? prev.creditLedger.filter(
             (cr) =>
               cr.id !== target.linkedCreditId &&
@@ -370,15 +549,53 @@ export const App: React.FC = () => {
           )
         : prev.creditLedger.filter((cr) => cr.linkedTransactionId !== txId);
 
+      const reverseDelta =
+        target.accountId && target.type !== 'credit'
+          ? target.type === 'income'
+            ? -target.amount
+            : target.amount
+          : 0;
+
+      const nextAccounts = applyAccountDelta(
+        prev.savingsAccounts,
+        target.accountId,
+        reverseDelta,
+        toISODate(),
+        prev.settings.currency
+      );
+
       return {
         ...prev,
         transactions: updatedTransactions,
         creditLedger: updatedCreditLedger,
+        savingsAccounts: nextAccounts,
       };
     });
   };
 
-  // Add Credit/Debt from Credit Ledger (and two-way create linked Dashboard credit transaction)
+  // 1-Tap Quick-Spend Shortcut Handler (returns txId for Undo toast)
+  const handleQuickShortcutTrigger = (shortcut: QuickShortcut): string => {
+    const newTxId = `tx-qs-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 5)}`;
+    const today = toISODate();
+    const newTx: Transaction = {
+      id: newTxId,
+      type: shortcut.type,
+      amount: roundForCurrency(shortcut.amount, settings.currency),
+      category: shortcut.category,
+      description: `${shortcut.emoji} ${shortcut.label}`,
+      date: today,
+      createdAt: today,
+    };
+    setAppState((prev) => ({
+      ...prev,
+      transactions: [newTx, ...prev.transactions],
+    }));
+    return newTxId;
+  };
+
+  // Credit Ledger Handlers (Two-way synced)
   const handleAddCreditItem = (payload: NewCreditLedgerPayload) => {
     setAppState((prev) => {
       const newCreditId = `cr-${Date.now()}-${Math.random()
@@ -425,7 +642,6 @@ export const App: React.FC = () => {
     });
   };
 
-  // Record Partial or Full Payment on a Credit Item (with two-way sync to Dashboard)
   const handleRecordCreditPayment = (
     creditId: string,
     paymentAmount: number,
@@ -446,7 +662,6 @@ export const App: React.FC = () => {
         prev.settings.currency
       );
       const isSettled = newRemaining <= 0;
-
       const settlementTxId = recordCashTx
         ? `tx-settle-${Date.now()}`
         : undefined;
@@ -470,7 +685,6 @@ export const App: React.FC = () => {
         };
       });
 
-      // Sync the linked Dashboard credit transaction amount to reflect remaining unsettled credit
       let updatedTransactions = prev.transactions.map((tx) => {
         if (
           tx.id === target.linkedTransactionId ||
@@ -487,7 +701,6 @@ export const App: React.FC = () => {
         return tx;
       });
 
-      // Optionally log the cash settlement entry on Dashboard
       if (recordCashTx && settlementTxId) {
         const cashSettlementTx: Transaction = {
           id: settlementTxId,
@@ -515,7 +728,6 @@ export const App: React.FC = () => {
     });
   };
 
-  // Delete Credit Item (and two-way delete linked Dashboard credit transaction)
   const handleDeleteCreditItem = (creditId: string) => {
     setAppState((prev) => {
       const target = prev.creditLedger.find((cr) => cr.id === creditId);
@@ -535,16 +747,410 @@ export const App: React.FC = () => {
     });
   };
 
-  // Export JSON Backup
+  // Savings Accounts & Goals Handlers
+  const handleAddAccount = (
+    payload: Omit<SavingsAccount, 'id' | 'updatedAt'>
+  ) => {
+    const newAcc: SavingsAccount = {
+      ...payload,
+      id: `acc-${Date.now()}`,
+      updatedAt: toISODate(),
+    };
+    setAppState((prev) => ({
+      ...prev,
+      savingsAccounts: [newAcc, ...prev.savingsAccounts],
+    }));
+  };
+
+  const handleAdjustAccountBalance = (accountId: string, delta: number) => {
+    setAppState((prev) => ({
+      ...prev,
+      savingsAccounts: prev.savingsAccounts.map((acc) =>
+        acc.id === accountId
+          ? {
+              ...acc,
+              balance: roundForCurrency(
+                Math.max(0, acc.balance + delta),
+                prev.settings.currency
+              ),
+              updatedAt: toISODate(),
+            }
+          : acc
+      ),
+    }));
+  };
+
+  const handleDeleteAccount = (accountId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      savingsAccounts: prev.savingsAccounts.filter((a) => a.id !== accountId),
+    }));
+  };
+
+  const handleAddGoal = (payload: Omit<SavingsGoal, 'id' | 'createdAt'>) => {
+    const newGoal: SavingsGoal = {
+      ...payload,
+      id: `goal-${Date.now()}`,
+      createdAt: toISODate(),
+    };
+    setAppState((prev) => ({
+      ...prev,
+      savingsGoals: [newGoal, ...prev.savingsGoals],
+    }));
+  };
+
+  const handleContributeGoal = (
+    goalId: string,
+    amount: number,
+    deductFromAccountId?: string
+  ) => {
+    const today = toISODate();
+    setAppState((prev) => {
+      const updatedGoals = prev.savingsGoals.map((g) =>
+        g.id === goalId
+          ? {
+              ...g,
+              currentAmount: roundForCurrency(
+                g.currentAmount + amount,
+                prev.settings.currency
+              ),
+            }
+          : g
+      );
+      const updatedAccounts = deductFromAccountId
+        ? applyAccountDelta(
+            prev.savingsAccounts,
+            deductFromAccountId,
+            -amount,
+            today,
+            prev.settings.currency
+          )
+        : prev.savingsAccounts;
+
+      return {
+        ...prev,
+        savingsGoals: updatedGoals,
+        savingsAccounts: updatedAccounts,
+      };
+    });
+  };
+
+  const handleDeleteGoal = (goalId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      savingsGoals: prev.savingsGoals.filter((g) => g.id !== goalId),
+    }));
+  };
+
+  // Future Costs & Recurring Bills Handlers
+  const handleAddFutureCost = (
+    payload: Omit<FutureCost, 'id' | 'status' | 'createdAt'>
+  ) => {
+    const newCost: FutureCost = {
+      ...payload,
+      id: `fc-${Date.now()}`,
+      status: 'upcoming',
+      createdAt: toISODate(),
+    };
+    setAppState((prev) => ({
+      ...prev,
+      futureCosts: [newCost, ...prev.futureCosts],
+    }));
+  };
+
+  const handleConvertFutureCostToPaid = (costId: string) => {
+    setAppState((prev) => {
+      const target = prev.futureCosts.find((f) => f.id === costId);
+      if (!target || target.status === 'paid') return prev;
+      const today = toISODate();
+      const txId = `tx-fc-${Date.now()}`;
+      const newTx: Transaction = {
+        id: txId,
+        type: 'expense',
+        amount: target.estimatedAmount,
+        category: target.category,
+        description: `${target.title} (Future Cost Paid)`,
+        date: today,
+        createdAt: today,
+      };
+      return {
+        ...prev,
+        transactions: [newTx, ...prev.transactions],
+        futureCosts: prev.futureCosts.map((f) =>
+          f.id === costId
+            ? { ...f, status: 'paid', linkedTransactionId: txId }
+            : f
+        ),
+      };
+    });
+  };
+
+  const handleDeleteFutureCost = (costId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      futureCosts: prev.futureCosts.filter((f) => f.id !== costId),
+    }));
+  };
+
+  const handleAddRecurringBill = (payload: Omit<RecurringBill, 'id'>) => {
+    const newBill: RecurringBill = {
+      ...payload,
+      id: `bill-${Date.now()}`,
+    };
+    setAppState((prev) => ({
+      ...prev,
+      recurringBills: [newBill, ...prev.recurringBills],
+    }));
+  };
+
+  const handlePayRecurringBillThisCycle = (billId: string) => {
+    setAppState((prev) => {
+      const bill = prev.recurringBills.find((b) => b.id === billId);
+      if (!bill) return prev;
+      const today = toISODate();
+      const newTx: Transaction = {
+        id: `tx-bill-${Date.now()}`,
+        type: 'expense',
+        amount: bill.amount,
+        category: bill.category,
+        description: `${bill.title} (Recurring Bill)`,
+        date: today,
+        createdAt: today,
+      };
+      return {
+        ...prev,
+        transactions: [newTx, ...prev.transactions],
+        recurringBills: prev.recurringBills.map((b) =>
+          b.id === billId
+            ? { ...b, lastPaidCycleStartISO: cycleWindow.startISO }
+            : b
+        ),
+      };
+    });
+  };
+
+  const handleDeleteRecurringBill = (billId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      recurringBills: prev.recurringBills.filter((b) => b.id !== billId),
+    }));
+  };
+
+  // Wishlist Handlers
+  const handleAddWishlistItem = (
+    payload: Omit<WishlistItem, 'id' | 'addedDate' | 'status'>
+  ) => {
+    const item: WishlistItem = {
+      ...payload,
+      id: `wish-${Date.now()}`,
+      addedDate: toISODate(),
+      status: 'cooling',
+    };
+    setAppState((prev) => ({
+      ...prev,
+      wishlist: [item, ...prev.wishlist],
+    }));
+  };
+
+  const handlePromoteWishlistToFutureCost = (wishlistId: string) => {
+    setAppState((prev) => {
+      const target = prev.wishlist.find((w) => w.id === wishlistId);
+      if (!target) return prev;
+      const today = toISODate();
+      const newCost: FutureCost = {
+        id: `fc-wish-${Date.now()}`,
+        title: target.title,
+        estimatedAmount: target.estimatedPrice,
+        targetDate: toISODate(addDaysMidnight(today, 30)),
+        category: target.category,
+        priority: 'optional',
+        status: 'upcoming',
+        notes: target.notes || 'Promoted from Wishlist',
+        createdAt: today,
+      };
+      return {
+        ...prev,
+        futureCosts: [newCost, ...prev.futureCosts],
+        wishlist: prev.wishlist.map((w) =>
+          w.id === wishlistId ? { ...w, status: 'promoted' } : w
+        ),
+      };
+    });
+  };
+
+  const handleBuyWishlistItem = (wishlistId: string) => {
+    setAppState((prev) => {
+      const target = prev.wishlist.find((w) => w.id === wishlistId);
+      if (!target) return prev;
+      const today = toISODate();
+      const newTx: Transaction = {
+        id: `tx-wish-${Date.now()}`,
+        type: 'expense',
+        amount: target.estimatedPrice,
+        category: target.category,
+        description: `${target.title} (Wishlist Purchase)`,
+        date: today,
+        createdAt: today,
+      };
+      return {
+        ...prev,
+        transactions: [newTx, ...prev.transactions],
+        wishlist: prev.wishlist.map((w) =>
+          w.id === wishlistId ? { ...w, status: 'bought' } : w
+        ),
+      };
+    });
+  };
+
+  const handleResistWishlistItem = (wishlistId: string) => {
+    setAppState((prev) => {
+      const target = prev.wishlist.find((w) => w.id === wishlistId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        impulseSavedTotal: roundForCurrency(
+          prev.impulseSavedTotal + target.estimatedPrice,
+          prev.settings.currency
+        ),
+        wishlist: prev.wishlist.map((w) =>
+          w.id === wishlistId ? { ...w, status: 'resisted' } : w
+        ),
+      };
+    });
+  };
+
+  const handleDeleteWishlistItem = (wishlistId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      wishlist: prev.wishlist.filter((w) => w.id !== wishlistId),
+    }));
+  };
+
+  // Notes & Daily Check-in Handlers
+  const handleSaveNote = (
+    payload: Omit<PersonalNote, 'id' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => {
+    const today = toISODate();
+    setAppState((prev) => {
+      if (existingId) {
+        return {
+          ...prev,
+          notes: prev.notes.map((n) =>
+            n.id === existingId ? { ...n, ...payload, updatedAt: today } : n
+          ),
+        };
+      }
+      const newNote: PersonalNote = {
+        ...payload,
+        id: `note-${Date.now()}`,
+        createdAt: today,
+        updatedAt: today,
+      };
+      return {
+        ...prev,
+        notes: [newNote, ...prev.notes],
+      };
+    });
+  };
+
+  const handleToggleChecklistItem = (noteId: string, itemId: string) => {
+    const today = toISODate();
+    setAppState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              updatedAt: today,
+              checklist: n.checklist.map((c) =>
+                c.id === itemId ? { ...c, done: !c.done } : c
+              ),
+            }
+          : n
+      ),
+    }));
+  };
+
+  const handleTogglePinNote = (noteId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId ? { ...n, pinned: !n.pinned } : n
+      ),
+    }));
+  };
+
+  const handleDeleteNote = (noteId: string) => {
+    setAppState((prev) => ({
+      ...prev,
+      notes: prev.notes.filter((n) => n.id !== noteId),
+    }));
+  };
+
+  const handlePromoteScratchpadToNote = () => {
+    const text = settings.quickScratchpad.trim();
+    if (!text) return;
+    const today = toISODate();
+    const firstLine = text.split('\n')[0].slice(0, 48) || 'Quick Scratchpad Note';
+    const newNote: PersonalNote = {
+      id: `note-scratch-${Date.now()}`,
+      title: firstLine,
+      kind: 'text',
+      body: text,
+      checklist: [],
+      tag: 'Personal',
+      color: 'amber',
+      pinned: false,
+      isSensitive: false,
+      linkedDate: today,
+      createdAt: today,
+      updatedAt: today,
+    };
+    setAppState((prev) => ({
+      ...prev,
+      notes: [newNote, ...prev.notes],
+      settings: {
+        ...prev.settings,
+        quickScratchpad: '',
+      },
+    }));
+  };
+
+  const handleSaveDailyCheckIn = (entry: Omit<DailyCheckIn, 'updatedAt'>) => {
+    const today = toISODate();
+    setAppState((prev) => {
+      const exists = prev.dailyCheckIns.some((c) => c.date === entry.date);
+      const nextList = exists
+        ? prev.dailyCheckIns.map((c) =>
+            c.date === entry.date ? { ...entry, updatedAt: today } : c
+          )
+        : [{ ...entry, updatedAt: today }, ...prev.dailyCheckIns];
+      return {
+        ...prev,
+        dailyCheckIns: nextList,
+      };
+    });
+  };
+
+  // Backup, Restore, Start Fresh, & Reset Demo Data
   const handleExportBackup = () => {
     const backup: MeroKhataBackup = {
       app: 'mero-khata',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings,
       transactions,
       creditLedger,
       kharchaPlan,
+      savingsAccounts,
+      savingsGoals,
+      futureCosts,
+      recurringBills,
+      wishlist,
+      notes,
+      dailyCheckIns,
+      impulseSavedTotal,
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: 'application/json',
@@ -559,24 +1165,59 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  // Restore JSON Backup
   const handleRestoreBackup = (backup: MeroKhataBackup) => {
+    const seed = createInitialSeedData();
     setAppState({
-      settings: { ...DEFAULT_SETTINGS, ...backup.settings },
+      settings: mergeSettingsWithDefaults(backup.settings),
       transactions: backup.transactions,
       creditLedger: backup.creditLedger,
-      kharchaPlan:
-        backup.kharchaPlan || createInitialSeedData().kharchaPlan,
+      kharchaPlan: backup.kharchaPlan || seed.kharchaPlan,
+      savingsAccounts: Array.isArray(backup.savingsAccounts)
+        ? backup.savingsAccounts
+        : [],
+      savingsGoals: Array.isArray(backup.savingsGoals)
+        ? backup.savingsGoals
+        : [],
+      futureCosts: Array.isArray(backup.futureCosts) ? backup.futureCosts : [],
+      recurringBills: Array.isArray(backup.recurringBills)
+        ? backup.recurringBills
+        : [],
+      wishlist: Array.isArray(backup.wishlist) ? backup.wishlist : [],
+      notes: Array.isArray(backup.notes) ? backup.notes : [],
+      dailyCheckIns: Array.isArray(backup.dailyCheckIns)
+        ? backup.dailyCheckIns
+        : [],
+      impulseSavedTotal:
+        typeof backup.impulseSavedTotal === 'number'
+          ? backup.impulseSavedTotal
+          : 0,
     });
+    setCycleOffset(0);
+  };
+
+  const handleStartFresh = () => {
+    const empty = createCleanEmptyData();
+    setAppState((prev) => ({
+      settings: {
+        ...prev.settings,
+        quickScratchpad: '',
+      },
+      ...empty,
+    }));
     setCycleOffset(0);
   };
 
   const handleResetDemoData = () => {
     const seed = createInitialSeedData();
-    setAppState({
-      settings: { ...DEFAULT_SETTINGS, theme: settings.theme },
+    setAppState((prev) => ({
+      settings: mergeSettingsWithDefaults({
+        theme: prev.settings.theme,
+        accentColor: prev.settings.accentColor,
+        profileName: prev.settings.profileName,
+        pinHash: prev.settings.pinHash,
+      }),
       ...seed,
-    });
+    }));
     setCycleOffset(0);
   };
 
@@ -586,9 +1227,21 @@ export const App: React.FC = () => {
     ).length;
   }, [creditLedger]);
 
+  // PIN Lock Gate
+  if (!isUnlocked && settings.pinHash) {
+    return (
+      <PinLockScreen
+        profileName={settings.profileName}
+        pinHash={settings.pinHash}
+        onUnlock={() => setIsUnlocked(true)}
+      />
+    );
+  }
+
   const navItems: Array<{
     id: ActiveView;
     label: string;
+    shortLabel: string;
     nepali: string;
     icon: React.ReactNode;
     badge?: number;
@@ -596,26 +1249,37 @@ export const App: React.FC = () => {
     {
       id: 'dashboard',
       label: 'Dashboard',
+      shortLabel: 'Home',
       nepali: 'ड्यासबोर्ड',
       icon: <LayoutDashboard className="w-4 h-4" />,
     },
     {
-      id: 'planner',
-      label: 'Kharcha Planner',
-      nepali: 'खर्च योजना',
-      icon: <ClipboardList className="w-4 h-4" />,
+      id: 'savings',
+      label: 'Savings & Future',
+      shortLabel: 'Savings',
+      nepali: 'बचत/भविष्य',
+      icon: <PiggyBank className="w-4 h-4" />,
+    },
+    {
+      id: 'notes',
+      label: 'Notes & Journal',
+      shortLabel: 'Notes',
+      nepali: 'नोट्स',
+      icon: <NotebookPen className="w-4 h-4" />,
     },
     {
       id: 'credit',
       label: 'Credit & Debt',
-      nepali: 'उधारो खाता',
+      shortLabel: 'Credit',
+      nepali: 'उधारो',
       icon: <HandCoins className="w-4 h-4" />,
       badge: activeCreditCount,
     },
     {
-      id: 'tracker',
-      label: 'Monthly Tracker',
-      nepali: 'मासिक ट्र्याकर',
+      id: 'insights',
+      label: 'Plan & Track',
+      shortLabel: 'Plan',
+      nepali: 'योजना/ट्र्याक',
       icon: <BarChart3 className="w-4 h-4" />,
     },
   ];
@@ -624,12 +1288,15 @@ export const App: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 sm:pb-10">
       {/* Top Global Header */}
       <Header
-        currency={settings.currency}
-        calendar={settings.calendar}
-        theme={settings.theme}
+        settings={settings}
         onCurrencyChange={handleCurrencyChange}
         onCalendarToggle={handleCalendarToggle}
         onThemeToggle={handleThemeToggle}
+        onTogglePrivacy={() =>
+          handleUpdateSettings({ privacyMode: !settings.privacyMode })
+        }
+        onLockNow={() => setIsUnlocked(false)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAddModal={(mode = 'manual') => {
           setEditingTx(null);
           setAddModalMode(mode);
@@ -642,7 +1309,7 @@ export const App: React.FC = () => {
         aria-label="Primary Navigation"
         className="hidden sm:block border-b border-slate-200/80 dark:border-slate-800/80 bg-white/60 dark:bg-slate-900/60 backdrop-blur-sm"
       >
-        <div className="max-w-5xl mx-auto px-6 flex items-center gap-2 py-2">
+        <div className="max-w-5xl mx-auto px-6 flex items-center gap-1.5 py-2 overflow-x-auto no-scrollbar">
           {navItems.map((item) => {
             const active = activeView === item.id;
             return (
@@ -650,7 +1317,7 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveView(item.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-2 ${
                   active
                     ? 'bg-crimson-600 text-white shadow-sm shadow-crimson-600/20'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
@@ -659,8 +1326,8 @@ export const App: React.FC = () => {
                 {item.icon}
                 <span>{item.label}</span>
                 <span
-                  className={`text-[10px] font-normal ${
-                    active ? 'text-rose-100' : 'text-slate-400'
+                  className={`text-[10px] font-normal hidden lg:inline ${
+                    active ? 'text-white/80' : 'text-slate-400'
                   }`}
                 >
                   ({item.nepali})
@@ -690,6 +1357,10 @@ export const App: React.FC = () => {
             cycleWindow={cycleWindow}
             cycleTransactions={cycleTransactions}
             allTransactions={transactions}
+            savingsAccounts={savingsAccounts}
+            futureCosts={futureCosts}
+            creditLedger={creditLedger}
+            dailyCheckIns={dailyCheckIns}
             onCycleOffsetChange={setCycleOffset}
             onSalaryCycleDayChange={handleSalaryCycleDayChange}
             onBudgetLimitChange={handleBudgetLimitChange}
@@ -704,25 +1375,64 @@ export const App: React.FC = () => {
               setIsAddModalOpen(true);
             }}
             onDeleteTransaction={handleDeleteTransaction}
+            onQuickShortcutTrigger={handleQuickShortcutTrigger}
+            onUpdateScratchpad={(text) =>
+              handleUpdateSettings({ quickScratchpad: text })
+            }
+            onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
+            onSaveDailyCheckIn={handleSaveDailyCheckIn}
             onExportBackup={handleExportBackup}
             onRestoreBackup={handleRestoreBackup}
+            onStartFresh={handleStartFresh}
             onResetDemoData={handleResetDemoData}
-            onNavigateToCredit={() => setActiveView('credit')}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onNavigateToView={setActiveView}
           />
         )}
 
-        {activeView === 'planner' && (
-          <KharchaPlannerView
+        {activeView === 'savings' && (
+          <SavingsFutureView
             settings={settings}
-            kharchaPlan={kharchaPlan}
             cycleWindow={cycleWindow}
-            cycleTransactions={cycleTransactions}
-            onUpdatePlan={(updated) =>
-              setAppState((prev) => ({ ...prev, kharchaPlan: updated }))
-            }
-            onSyncBudgetFromPlan={(totalPlanned) =>
-              handleBudgetLimitChange(totalPlanned)
-            }
+            creditLedger={creditLedger}
+            savingsAccounts={savingsAccounts}
+            savingsGoals={savingsGoals}
+            futureCosts={futureCosts}
+            recurringBills={recurringBills}
+            wishlist={wishlist}
+            impulseSavedTotal={impulseSavedTotal}
+            onAddAccount={handleAddAccount}
+            onAdjustAccountBalance={handleAdjustAccountBalance}
+            onDeleteAccount={handleDeleteAccount}
+            onAddGoal={handleAddGoal}
+            onContributeGoal={handleContributeGoal}
+            onDeleteGoal={handleDeleteGoal}
+            onAddFutureCost={handleAddFutureCost}
+            onConvertFutureCostToPaid={handleConvertFutureCostToPaid}
+            onDeleteFutureCost={handleDeleteFutureCost}
+            onAddRecurringBill={handleAddRecurringBill}
+            onPayRecurringBillThisCycle={handlePayRecurringBillThisCycle}
+            onDeleteRecurringBill={handleDeleteRecurringBill}
+            onAddWishlistItem={handleAddWishlistItem}
+            onPromoteWishlistToFutureCost={handlePromoteWishlistToFutureCost}
+            onBuyWishlistItem={handleBuyWishlistItem}
+            onResistWishlistItem={handleResistWishlistItem}
+            onDeleteWishlistItem={handleDeleteWishlistItem}
+          />
+        )}
+
+        {activeView === 'notes' && (
+          <NotesJournalView
+            settings={settings}
+            cycleWindow={cycleWindow}
+            allTransactions={transactions}
+            notes={notes}
+            dailyCheckIns={dailyCheckIns}
+            onSaveNote={handleSaveNote}
+            onToggleChecklistItem={handleToggleChecklistItem}
+            onTogglePinNote={handleTogglePinNote}
+            onDeleteNote={handleDeleteNote}
+            onSaveDailyCheckIn={handleSaveDailyCheckIn}
           />
         )}
 
@@ -737,18 +1447,63 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeView === 'tracker' && (
-          <MonthlyTrackerView
-            settings={settings}
-            cycleWindow={cycleWindow}
-            cycleTransactions={cycleTransactions}
-            allTransactions={transactions}
-            onCycleOffsetChange={setCycleOffset}
-          />
+        {activeView === 'insights' && (
+          <div className="space-y-5">
+            {/* Internal Pill Switcher: Kharcha Planner vs Monthly Tracker */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setInsightsTab('planner')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                  insightsTab === 'planner'
+                    ? 'bg-crimson-600 text-white shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <ClipboardList className="w-4 h-4" />
+                <span>Kharcha Planner & Variance</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInsightsTab('tracker')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                  insightsTab === 'tracker'
+                    ? 'bg-crimson-600 text-white shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span>Monthly Tracker & CSV Export</span>
+              </button>
+            </div>
+
+            {insightsTab === 'planner' ? (
+              <KharchaPlannerView
+                settings={settings}
+                kharchaPlan={kharchaPlan}
+                cycleWindow={cycleWindow}
+                cycleTransactions={cycleTransactions}
+                onUpdatePlan={(updated) =>
+                  setAppState((prev) => ({ ...prev, kharchaPlan: updated }))
+                }
+                onSyncBudgetFromPlan={(totalPlanned) =>
+                  handleBudgetLimitChange(totalPlanned)
+                }
+              />
+            ) : (
+              <MonthlyTrackerView
+                settings={settings}
+                cycleWindow={cycleWindow}
+                cycleTransactions={cycleTransactions}
+                allTransactions={transactions}
+                onCycleOffsetChange={setCycleOffset}
+              />
+            )}
+          </div>
         )}
       </main>
 
-      {/* Mobile Floating Smart Add Button */}
+      {/* Mobile Floating Smart Add & Add Buttons */}
       <div className="sm:hidden fixed right-4 bottom-20 z-30 flex flex-col gap-2">
         <button
           type="button"
@@ -778,12 +1533,12 @@ export const App: React.FC = () => {
         </button>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar (5 Tabs) */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 py-1.5"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
       >
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {navItems.map((item) => {
             const active = activeView === item.id;
             return (
@@ -793,16 +1548,16 @@ export const App: React.FC = () => {
                 onClick={() => setActiveView(item.id)}
                 className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 relative transition ${
                   active
-                    ? 'text-crimson-600 dark:text-rose-400 font-bold'
+                    ? 'text-crimson-600 dark:text-crimson-400 font-bold'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {item.icon}
                 <span className="text-[10px] leading-tight truncate max-w-full">
-                  {item.label}
+                  {item.shortLabel}
                 </span>
                 {typeof item.badge === 'number' && item.badge > 0 && (
-                  <span className="absolute top-1 right-3 px-1.5 rounded-full text-[9px] font-bold bg-amber-500 text-white">
+                  <span className="absolute top-1 right-2.5 px-1.5 rounded-full text-[9px] font-bold bg-amber-500 text-white">
                     {item.badge}
                   </span>
                 )}
@@ -818,11 +1573,25 @@ export const App: React.FC = () => {
         initialMode={addModalMode}
         editingTransaction={editingTx}
         settings={settings}
+        savingsAccounts={savingsAccounts}
         onClose={() => {
           setIsAddModalOpen(false);
           setEditingTx(null);
         }}
         onSave={handleSaveTransaction}
+      />
+
+      {/* Personalization & Security Settings Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        settings={settings}
+        onClose={() => setIsSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onCurrencyChange={handleCurrencyChange}
+        onExportBackup={handleExportBackup}
+        onRestoreBackup={handleRestoreBackup}
+        onStartFresh={handleStartFresh}
+        onResetDemoData={handleResetDemoData}
       />
     </div>
   );

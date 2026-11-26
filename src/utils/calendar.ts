@@ -1,4 +1,4 @@
-import { CalendarMode } from '../types';
+import { CalendarMode, Transaction } from '../types';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -326,4 +326,122 @@ export function formatCycleRangeLabel(
   const startStr = formatCalendarDate(cycle.startDate, 'AD', { includeYear: !sameYear });
   const endStr = formatCalendarDate(cycle.endDate, 'AD', { includeYear: true });
   return `${startStr} – ${endStr}`;
+}
+
+export interface SinkingFundResult {
+  daysRemaining: number;
+  isOverdue: boolean;
+  perDay: number;
+  perMonth: number;
+}
+
+/**
+ * Computes daily and monthly set-aside amounts for a future cost or sinking fund.
+ */
+export function calculateSinkingFund(
+  estimatedAmount: number,
+  targetDateISO: string,
+  todayISO: string = toISODate()
+): SinkingFundResult {
+  const safeAmount = Math.max(0, Number.isFinite(estimatedAmount) ? estimatedAmount : 0);
+  const diff = diffDaysMidnight(todayISO, targetDateISO);
+  const isOverdue = diff < 0;
+  const daysRemaining = Math.max(1, diff);
+  const perDay = safeAmount / daysRemaining;
+  const monthsRemaining = Math.max(1, daysRemaining / 30);
+  const perMonth = safeAmount / monthsRemaining;
+
+  return {
+    daysRemaining: diff,
+    isOverdue,
+    perDay,
+    perMonth,
+  };
+}
+
+export interface NoSpendDayEntry {
+  iso: string;
+  spent: number;
+  isNoSpend: boolean;
+}
+
+export interface NoSpendStats {
+  currentStreak: number;
+  noSpendDaysInCycle: number;
+  elapsedDaysChecked: number;
+  recentDays: NoSpendDayEntry[];
+}
+
+/**
+ * Computes No-Spend Day streak and active cycle breakdown.
+ * Counts cash expenses (excluding 'Savings & Investment') and payable credit entries as spend.
+ */
+export function computeNoSpendStats(
+  transactions: Transaction[],
+  cycleWindow: SalaryCycleWindow,
+  todayISO: string = toISODate()
+): NoSpendStats {
+  const spendByDate = new Map<string, number>();
+
+  for (const tx of transactions) {
+    const isSpend =
+      (tx.type === 'expense' && tx.category !== 'Savings & Investment') ||
+      (tx.type === 'credit' && tx.creditDirection !== 'receivable');
+    if (isSpend) {
+      const iso = toISODate(tx.date);
+      spendByDate.set(iso, (spendByDate.get(iso) || 0) + tx.amount);
+    }
+  }
+
+  // Current consecutive no-spend streak walking backwards from today (up to 90 days)
+  let currentStreak = 0;
+  for (let i = 0; i < 90; i++) {
+    const dayISO = toISODate(addDaysMidnight(todayISO, -i));
+    const spent = spendByDate.get(dayISO) || 0;
+    if (spent <= 0) {
+      currentStreak++;
+    } else {
+      break;
+    }
+  }
+
+  // Count no-spend days inside active cycle (up to today if current cycle)
+  const checkEndISO = cycleWindow.isCurrentCycle
+    ? todayISO
+    : cycleWindow.isPastCycle
+    ? cycleWindow.endISO
+    : '';
+
+  let noSpendDaysInCycle = 0;
+  let elapsedDaysChecked = 0;
+
+  if (checkEndISO && checkEndISO >= cycleWindow.startISO) {
+    const span = diffDaysMidnight(cycleWindow.startISO, checkEndISO) + 1;
+    elapsedDaysChecked = Math.max(0, span);
+    for (let i = 0; i < elapsedDaysChecked; i++) {
+      const iso = toISODate(addDaysMidnight(cycleWindow.startISO, i));
+      if ((spendByDate.get(iso) || 0) <= 0) {
+        noSpendDaysInCycle++;
+      }
+    }
+  }
+
+  // Last 14 days ending on todayISO for compact mini-calendar visualization
+  const recentDays: NoSpendDayEntry[] = [];
+  for (let offset = -13; offset <= 0; offset++) {
+    const iso = toISODate(addDaysMidnight(todayISO, offset));
+    const spent = spendByDate.get(iso) || 0;
+    recentDays.push({
+      iso,
+      spent,
+      isNoSpend: spent <= 0,
+    });
+  }
+
+  return {
+    currentStreak,
+    noSpendDaysInCycle,
+    elapsedDaysChecked,
+    recentDays,
+  };
 }

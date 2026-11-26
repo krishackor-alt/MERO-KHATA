@@ -1,4 +1,4 @@
-import { CurrencyCode } from '../types';
+import { AccentColor, CurrencyCode, CustomCategory } from '../types';
 
 export interface CurrencyMeta {
   code: CurrencyCode;
@@ -33,6 +33,42 @@ export const CURRENCIES: Record<CurrencyCode, CurrencyMeta> = {
     nepaliLabel: 'बेलायती पाउण्ड',
     flag: '🇬🇧',
     decimals: 2,
+  },
+};
+
+export const ACCENT_THEMES: Record<
+  AccentColor,
+  { label: string; hex: string; swatchClass: string }
+> = {
+  crimson: {
+    label: 'Crimson Red',
+    hex: '#dc143c',
+    swatchClass: 'bg-[#dc143c]',
+  },
+  emerald: {
+    label: 'Emerald Green',
+    hex: '#10b981',
+    swatchClass: 'bg-[#10b981]',
+  },
+  indigo: {
+    label: 'Royal Indigo',
+    hex: '#6366f1',
+    swatchClass: 'bg-[#6366f1]',
+  },
+  amber: {
+    label: 'Warm Amber',
+    hex: '#f59e0b',
+    swatchClass: 'bg-[#f59e0b]',
+  },
+  violet: {
+    label: 'Vibrant Violet',
+    hex: '#8b5cf6',
+    swatchClass: 'bg-[#8b5cf6]',
+  },
+  teal: {
+    label: 'Ocean Teal',
+    hex: '#14b8a6',
+    swatchClass: 'bg-[#14b8a6]',
   },
 };
 
@@ -80,9 +116,13 @@ export function convertCurrency(
 export function formatCurrency(
   amount: number,
   currency: CurrencyCode,
-  options?: { compact?: boolean; showSign?: boolean }
+  options?: { compact?: boolean; showSign?: boolean; privacyMode?: boolean }
 ): string {
   const meta = CURRENCIES[currency];
+  if (options?.privacyMode) {
+    return `${meta.symbol} ••••`;
+  }
+
   const safeAmount = Number.isFinite(amount) ? amount : 0;
   const absAmount = Math.abs(safeAmount);
   const signPrefix =
@@ -242,9 +282,43 @@ export const INCOME_CATEGORIES = CATEGORIES.filter(
   (c) => c.type === 'income' || c.type === 'both'
 ).map((c) => c.name);
 
-export function getCategoryMeta(categoryName: string): CategoryInfo {
+export function getAllCategories(
+  customCategories: CustomCategory[] = []
+): CategoryInfo[] {
+  const mappedCustom: CategoryInfo[] = customCategories.map((c) => ({
+    name: c.name,
+    nepaliName: c.nepaliName || 'व्यक्तिगत विधा',
+    type: c.type,
+    color: c.color || '#6366f1',
+    bgLight: 'bg-slate-500/10',
+    textColor: 'text-slate-700 dark:text-slate-300',
+  }));
+  return [...CATEGORIES, ...mappedCustom];
+}
+
+export function getExpenseCategories(
+  customCategories: CustomCategory[] = []
+): string[] {
+  return getAllCategories(customCategories)
+    .filter((c) => c.type === 'expense' || c.type === 'both')
+    .map((c) => c.name);
+}
+
+export function getIncomeCategories(
+  customCategories: CustomCategory[] = []
+): string[] {
+  return getAllCategories(customCategories)
+    .filter((c) => c.type === 'income' || c.type === 'both')
+    .map((c) => c.name);
+}
+
+export function getCategoryMeta(
+  categoryName: string,
+  customCategories: CustomCategory[] = []
+): CategoryInfo {
+  const all = getAllCategories(customCategories);
   return (
-    CATEGORIES.find((c) => c.name.toLowerCase() === categoryName.toLowerCase()) ||
+    all.find((c) => c.name.toLowerCase() === categoryName.toLowerCase()) ||
     CATEGORIES[CATEGORIES.length - 1]
   );
 }

@@ -11,17 +11,18 @@ import {
 import {
   AppSettings,
   CreditDirection,
+  SavingsAccount,
   SmartParseResult,
   Transaction,
   TransactionType,
 } from '../types';
 import { addDaysMidnight, formatCalendarDate, toISODate } from '../utils/calendar';
 import {
-  CATEGORIES,
   CURRENCIES,
-  EXPENSE_CATEGORIES,
   formatCurrency,
-  INCOME_CATEGORIES,
+  getAllCategories,
+  getExpenseCategories,
+  getIncomeCategories,
   roundForCurrency,
 } from '../utils/currency';
 import { parseSmartEntry } from '../utils/smartParser';
@@ -32,6 +33,7 @@ export interface NewTransactionPayload {
   category: string;
   description: string;
   date: string;
+  accountId?: string;
   creditDirection?: CreditDirection;
   partyName?: string;
   dueDate?: string;
@@ -42,6 +44,7 @@ interface AddEntryModalProps {
   initialMode: 'manual' | 'smart';
   editingTransaction: Transaction | null;
   settings: AppSettings;
+  savingsAccounts: SavingsAccount[];
   onClose: () => void;
   onSave: (payload: NewTransactionPayload, existingId?: string) => void;
 }
@@ -59,11 +62,16 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   initialMode,
   editingTransaction,
   settings,
+  savingsAccounts,
   onClose,
   onSave,
 }) => {
-  const { currency, calendar, exchangeRatesToNPR } = settings;
+  const { currency, calendar, exchangeRatesToNPR, customCategories, privacyMode } = settings;
   const currencyMeta = CURRENCIES[currency];
+
+  const expenseCategories = getExpenseCategories(customCategories);
+  const incomeCategories = getIncomeCategories(customCategories);
+  const allCategoryNames = getAllCategories(customCategories).map((c) => c.name);
 
   const [mode, setMode] = useState<'manual' | 'smart'>(initialMode);
   const [type, setType] = useState<TransactionType>('expense');
@@ -71,6 +79,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   const [category, setCategory] = useState('Food & Dining');
   const [description, setDescription] = useState('');
   const [date, setDate] = useState(toISODate());
+  const [accountId, setAccountId] = useState('');
   const [creditDirection, setCreditDirection] =
     useState<CreditDirection>('payable');
   const [partyName, setPartyName] = useState('');
@@ -96,6 +105,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setCategory(editingTransaction.category);
       setDescription(editingTransaction.description);
       setDate(editingTransaction.date);
+      setAccountId(editingTransaction.accountId || '');
       setCreditDirection(editingTransaction.creditDirection || 'payable');
       setPartyName(editingTransaction.partyName || '');
       setDueDate(
@@ -109,6 +119,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setCategory('Food & Dining');
       setDescription('');
       setDate(toISODate());
+      setAccountId('');
       setCreditDirection('payable');
       setPartyName('');
       setDueDate(toISODate(addDaysMidnight(toISODate(), 14)));
@@ -120,18 +131,18 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
 
   const availableCategories =
     type === 'income'
-      ? INCOME_CATEGORIES
+      ? incomeCategories
       : type === 'expense'
-      ? EXPENSE_CATEGORIES
-      : CATEGORIES.map((c) => c.name);
+      ? expenseCategories
+      : allCategoryNames;
 
   const handleTypeChange = (newType: TransactionType) => {
     setType(newType);
-    if (newType === 'income' && !INCOME_CATEGORIES.includes(category)) {
+    if (newType === 'income' && !incomeCategories.includes(category)) {
       setCategory('Salary & Freelance');
     } else if (
       newType === 'expense' &&
-      !EXPENSE_CATEGORIES.includes(category)
+      !expenseCategories.includes(category)
     ) {
       setCategory('Food & Dining');
     } else if (newType === 'credit') {
@@ -223,6 +234,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
         category,
         description: description.trim(),
         date,
+        accountId: type !== 'credit' && accountId ? accountId : undefined,
         creditDirection: type === 'credit' ? creditDirection : undefined,
         partyName: type === 'credit' ? partyName.trim() : undefined,
         dueDate: type === 'credit' ? dueDate : undefined,
@@ -415,14 +427,15 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                         Amount ({currency})
                       </span>
                       <span className="font-bold text-slate-900 dark:text-white">
-                        {formatCurrency(smartResult.convertedAmount, currency)}
+                        {formatCurrency(smartResult.convertedAmount, currency, { privacyMode })}
                       </span>
                       {smartResult.wasConverted ? (
                         <span className="block text-[10px] text-amber-600 dark:text-amber-400">
                           Converted once from{' '}
                           {formatCurrency(
                             smartResult.rawAmount,
-                            smartResult.detectedCurrency
+                            smartResult.detectedCurrency,
+                            { privacyMode }
                           )}
                         </span>
                       ) : (
@@ -595,6 +608,27 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Optional Wallet / Savings Account Link */}
+              {type !== 'credit' && savingsAccounts.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Wallet / Savings Account (Optional)
+                  </label>
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-crimson-500"
+                  >
+                    <option value="">Cash Flow Only (No Account Change)</option>
+                    {savingsAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ({formatCurrency(acc.balance, currency, { privacyMode })})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Credit / Udharo Specific Fields (Two-way synced with Credit & Debt Ledger) */}
               {type === 'credit' && (

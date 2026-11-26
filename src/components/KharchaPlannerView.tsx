@@ -17,9 +17,9 @@ import {
 import { formatCycleRangeLabel, SalaryCycleWindow } from '../utils/calendar';
 import {
   CURRENCIES,
-  EXPENSE_CATEGORIES,
   formatCurrency,
   getCategoryMeta,
+  getExpenseCategories,
   roundForCurrency,
 } from '../utils/currency';
 
@@ -40,10 +40,16 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
   onUpdatePlan,
   onSyncBudgetFromPlan,
 }) => {
-  const { currency, calendar } = settings;
+  const { currency, calendar, privacyMode, customCategories } = settings;
   const currencyMeta = CURRENCIES[currency];
+  const expenseCategories = useMemo(
+    () => getExpenseCategories(customCategories),
+    [customCategories]
+  );
 
-  const [newCategory, setNewCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [newCategory, setNewCategory] = useState(
+    expenseCategories[0] || 'Food & Dining'
+  );
   const [newEstimate, setNewEstimate] = useState('');
 
   // Actual spending & income in active cycle
@@ -221,7 +227,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>
-              Sync Dashboard Budget ({formatCurrency(totalPlannedExpense, currency)})
+              Sync Dashboard Budget ({formatCurrency(totalPlannedExpense, currency, { privacyMode })})
             </span>
           </button>
         </div>
@@ -252,7 +258,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
               Total Planned Kharcha (कुल अनुमानित खर्च)
             </span>
             <p className="text-xl font-extrabold text-rose-600 dark:text-rose-400 mt-2">
-              {formatCurrency(totalPlannedExpense, currency)}
+              {formatCurrency(totalPlannedExpense, currency, { privacyMode })}
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5">
               Across {kharchaPlan.categoryEstimates.length} planned categories
@@ -270,7 +276,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                   : 'text-rose-600 dark:text-rose-400'
               }`}
             >
-              {formatCurrency(plannedNetSavings, currency, { showSign: true })}
+              {formatCurrency(plannedNetSavings, currency, { showSign: true, privacyMode })}
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5">
               {kharchaPlan.expectedMonthlyIncome > 0
@@ -303,7 +309,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
               onChange={(e) => setNewCategory(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
             >
-              {EXPENSE_CATEGORIES.map((cat) => (
+              {expenseCategories.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -330,7 +336,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {kharchaPlan.categoryEstimates.map((item) => {
-            const meta = getCategoryMeta(item.category);
+            const meta = getCategoryMeta(item.category, customCategories);
             return (
               <div
                 key={item.category}
@@ -406,7 +412,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                 <TrendingDown className="w-4 h-4" />
                 <span>
                   Under Budget by{' '}
-                  {formatCurrency(overallExpenseVariance, currency)}
+                  {formatCurrency(overallExpenseVariance, currency, { privacyMode })}
                 </span>
               </span>
             ) : (
@@ -414,7 +420,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                 <TrendingUp className="w-4 h-4" />
                 <span>
                   Over Budget by{' '}
-                  {formatCurrency(Math.abs(overallExpenseVariance), currency)}
+                  {formatCurrency(Math.abs(overallExpenseVariance), currency, { privacyMode })}
                 </span>
               </span>
             )}
@@ -426,15 +432,15 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
           <div className="p-3.5">
             <span className="text-slate-400 block">Actual vs Planned Income</span>
             <span className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 block">
-              {formatCurrency(actuals.actualIncome, currency)} /{' '}
-              {formatCurrency(kharchaPlan.expectedMonthlyIncome, currency)}
+              {formatCurrency(actuals.actualIncome, currency, { privacyMode })} /{' '}
+              {formatCurrency(kharchaPlan.expectedMonthlyIncome, currency, { privacyMode })}
             </span>
           </div>
           <div className="p-3.5">
             <span className="text-slate-400 block">Actual vs Planned Expense</span>
             <span className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 block">
-              {formatCurrency(actuals.actualTotalExpense, currency)} /{' '}
-              {formatCurrency(totalPlannedExpense, currency)}
+              {formatCurrency(actuals.actualTotalExpense, currency, { privacyMode })} /{' '}
+              {formatCurrency(totalPlannedExpense, currency, { privacyMode })}
             </span>
           </div>
           <div className="p-3.5">
@@ -448,6 +454,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
             >
               {formatCurrency(overallExpenseVariance, currency, {
                 showSign: true,
+                privacyMode,
               })}
             </span>
           </div>
@@ -460,7 +467,10 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                   : 'text-rose-600 dark:text-rose-400'
               }`}
             >
-              {formatCurrency(actualNetSavings, currency, { showSign: true })}
+              {formatCurrency(actualNetSavings, currency, {
+                showSign: true,
+                privacyMode,
+              })}
             </span>
           </div>
         </div>
@@ -480,7 +490,7 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
               {varianceRows.map((row) => {
-                const meta = getCategoryMeta(row.category);
+                const meta = getCategoryMeta(row.category, customCategories);
                 return (
                   <tr
                     key={row.category}
@@ -501,10 +511,10 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-4 text-right font-medium text-slate-700 dark:text-slate-300">
-                      {formatCurrency(row.planned, currency)}
+                      {formatCurrency(row.planned, currency, { privacyMode })}
                     </td>
                     <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-white">
-                      {formatCurrency(row.actual, currency)}
+                      {formatCurrency(row.actual, currency, { privacyMode })}
                     </td>
                     <td
                       className={`py-3 px-4 text-right font-bold ${
@@ -513,7 +523,10 @@ export const KharchaPlannerView: React.FC<KharchaPlannerViewProps> = ({
                           : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {formatCurrency(row.variance, currency, { showSign: true })}
+                      {formatCurrency(row.variance, currency, {
+                        showSign: true,
+                        privacyMode,
+                      })}
                     </td>
                     <td className="py-3 px-4 min-w-[140px]">
                       <div className="flex items-center gap-2">

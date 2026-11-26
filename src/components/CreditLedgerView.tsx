@@ -26,8 +26,8 @@ import {
 } from '../utils/calendar';
 import {
   CURRENCIES,
-  EXPENSE_CATEGORIES,
   formatCurrency,
+  getExpenseCategories,
   roundForCurrency,
 } from '../utils/currency';
 
@@ -63,9 +63,13 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
   onDeleteCreditItem,
   onNavigateToDashboard,
 }) => {
-  const { currency, calendar } = settings;
+  const { currency, calendar, privacyMode, customCategories } = settings;
   const currencyMeta = CURRENCIES[currency];
   const todayISO = toISODate();
+  const expenseCategories = useMemo(
+    () => getExpenseCategories(customCategories),
+    [customCategories]
+  );
 
   const [activeTab, setActiveTab] = useState<
     'all' | 'payable' | 'receivable' | 'settled'
@@ -228,7 +232,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 Accounts Payable • To Pay (तिर्नुपर्ने)
               </span>
               <p className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
-                {formatCurrency(summary.totalPayableRemaining, currency)}
+                {formatCurrency(summary.totalPayableRemaining, currency, { privacyMode })}
               </p>
               <span className="text-[11px] text-slate-400">
                 {summary.payableCount} active payable{' '}
@@ -246,7 +250,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 Accounts Receivable • To Receive (उठाउनुपर्ने)
               </span>
               <p className="text-xl sm:text-2xl font-extrabold text-cyan-600 dark:text-cyan-400 mt-1">
-                {formatCurrency(summary.totalReceivableRemaining, currency)}
+                {formatCurrency(summary.totalReceivableRemaining, currency, { privacyMode })}
               </p>
               <span className="text-[11px] text-slate-400">
                 {summary.receivableCount} active receivable{' '}
@@ -272,6 +276,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
               >
                 {formatCurrency(summary.netCreditPosition, currency, {
                   showSign: true,
+                  privacyMode,
                 })}
               </p>
               <span className="text-[11px] text-slate-400">
@@ -361,7 +366,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
                 >
-                  {EXPENSE_CATEGORIES.map((c) => (
+                  {expenseCategories.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
@@ -574,12 +579,12 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                       <span className="text-slate-500 dark:text-slate-400">
                         Paid:{' '}
                         <strong className="text-emerald-600 dark:text-emerald-400">
-                          {formatCurrency(item.paidAmount, currency)}
+                          {formatCurrency(item.paidAmount, currency, { privacyMode })}
                         </strong>{' '}
-                        of {formatCurrency(item.totalAmount, currency)}
+                        of {formatCurrency(item.totalAmount, currency, { privacyMode })}
                       </span>
                       <span className="font-bold text-slate-900 dark:text-white">
-                        Remaining: {formatCurrency(remaining, currency)}
+                        Remaining: {formatCurrency(remaining, currency, { privacyMode })}
                       </span>
                     </div>
 
@@ -611,7 +616,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                               {p.note ? `• ${p.note}` : ''}
                             </span>
                             <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                              +{formatCurrency(p.amount, currency)}
+                              +{formatCurrency(p.amount, currency, { privacyMode })}
                             </span>
                           </div>
                         ))}
@@ -631,7 +636,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                         <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
                           <span>Record Partial or Full Payment</span>
                           <span className="text-[11px] text-slate-400">
-                            Max: {formatCurrency(remaining, currency)}
+                            Max: {formatCurrency(remaining, currency, { privacyMode })}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

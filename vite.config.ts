@@ -14,10 +14,7 @@ function staticFallbackEntryPlugin(): Plugin {
       order: 'pre',
       handler(html) {
         return html
-          .replace(
-            /<link[^>]*data-static-bundle[^>]*>\s*/g,
-            ''
-          )
+          .replace(/<link[^>]*data-static-bundle[^>]*>\s*/g, '')
           .replace(
             /<script[^>]*data-static-bundle[^>]*><\/script>/,
             '<script type="module" src="./src/main.tsx"></script>'
@@ -27,10 +24,30 @@ function staticFallbackEntryPlugin(): Plugin {
   };
 }
 
+/**
+ * Keeps PWA manifest and icon paths root-relative (`./manifest.webmanifest`, `./icon-192.png`, `./favicon.svg`)
+ * in the final `dist/index.html` so `start_url: "./"` and icons resolve identically in both `dist/` and repo root.
+ */
+function preservePublicPwaPathsPlugin(): Plugin {
+  return {
+    name: 'mero-khata-preserve-public-pwa-paths',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const htmlAsset = bundle['index.html'];
+      if (htmlAsset && htmlAsset.type === 'asset' && typeof htmlAsset.source === 'string') {
+        htmlAsset.source = htmlAsset.source
+          .replace('./assets/manifest.webmanifest', './manifest.webmanifest')
+          .replace('./assets/icon-192.png', './icon-192.png')
+          .replace('./assets/favicon.svg', './favicon.svg');
+      }
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
-  plugins: [staticFallbackEntryPlugin(), react()],
+  plugins: [staticFallbackEntryPlugin(), react(), preservePublicPwaPathsPlugin()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

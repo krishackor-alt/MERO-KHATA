@@ -4,7 +4,128 @@ export type ThemeMode = 'light' | 'dark';
 export type TransactionType = 'expense' | 'income' | 'credit';
 export type CreditDirection = 'payable' | 'receivable';
 export type FilterTab = 'all' | 'expense' | 'income' | 'credit';
-export type ActiveView = 'dashboard' | 'planner' | 'credit' | 'tracker';
+export type ActiveView = 'dashboard' | 'savings' | 'notes' | 'credit' | 'insights';
+export type AccentColor = 'crimson' | 'emerald' | 'indigo' | 'amber' | 'violet' | 'teal';
+
+export interface CustomCategory {
+  id: string;
+  name: string;
+  nepaliName?: string;
+  type: 'expense' | 'income' | 'both';
+  color: string;
+}
+
+export interface QuickShortcut {
+  id: string;
+  label: string;
+  emoji: string;
+  amount: number;
+  category: string;
+  type: 'expense' | 'income';
+}
+
+export interface PersonalCountdown {
+  enabled: boolean;
+  title: string;
+  emoji: string;
+  targetDate: string; // YYYY-MM-DD
+}
+
+export type SavingsAccountType =
+  | 'cash'
+  | 'bank'
+  | 'wallet'
+  | 'emergency'
+  | 'investment'
+  | 'other';
+
+export interface SavingsAccount {
+  id: string;
+  name: string;
+  accountType: SavingsAccountType;
+  balance: number;
+  note?: string;
+  updatedAt: string; // YYYY-MM-DD
+}
+
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  targetDate?: string; // YYYY-MM-DD
+  emoji?: string;
+  linkedAccountId?: string;
+  createdAt: string;
+}
+
+export interface FutureCost {
+  id: string;
+  title: string;
+  estimatedAmount: number;
+  targetDate: string; // YYYY-MM-DD
+  category: string;
+  priority: 'must-have' | 'optional';
+  status: 'upcoming' | 'paid';
+  notes?: string;
+  linkedTransactionId?: string;
+  createdAt: string;
+}
+
+export interface RecurringBill {
+  id: string;
+  title: string;
+  amount: number;
+  category: string;
+  dueDay: number; // 1 - 31
+  lastPaidCycleStartISO?: string;
+  notes?: string;
+}
+
+export interface WishlistItem {
+  id: string;
+  title: string;
+  estimatedPrice: number;
+  category: string;
+  cooldownDays: number; // e.g., 7, 14, 30
+  addedDate: string; // YYYY-MM-DD
+  url?: string;
+  notes?: string;
+  status: 'cooling' | 'promoted' | 'bought' | 'resisted';
+}
+
+export type NoteTag = 'Personal' | 'Finance' | 'Shopping' | 'Ideas' | 'Reminders';
+export type NoteColor = 'slate' | 'amber' | 'emerald' | 'rose' | 'sky' | 'violet';
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface PersonalNote {
+  id: string;
+  title: string;
+  kind: 'text' | 'checklist';
+  body: string;
+  checklist: ChecklistItem[];
+  tag: NoteTag;
+  color: NoteColor;
+  pinned: boolean;
+  isSensitive?: boolean;
+  linkedDate?: string; // YYYY-MM-DD
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MoodType = 'great' | 'good' | 'neutral' | 'stressed' | 'tired';
+
+export interface DailyCheckIn {
+  date: string; // YYYY-MM-DD
+  mood: MoodType;
+  reflection: string;
+  updatedAt: string;
+}
 
 export interface Transaction {
   id: string;
@@ -13,6 +134,7 @@ export interface Transaction {
   category: string;
   description: string;
   date: string; // YYYY-MM-DD (AD normalized)
+  accountId?: string;
   creditDirection?: CreditDirection;
   partyName?: string;
   dueDate?: string; // YYYY-MM-DD
@@ -61,6 +183,16 @@ export interface AppSettings {
   salaryCycleDay: number; // 1 - 31
   monthlyBudgetLimit: number;
   exchangeRatesToNPR: Record<CurrencyCode, number>;
+  profileName: string;
+  personalMotto: string;
+  accentColor: AccentColor;
+  privacyMode: boolean;
+  pinHash: string | null;
+  visibleCurrencies: CurrencyCode[];
+  customCategories: CustomCategory[];
+  quickShortcuts: QuickShortcut[];
+  countdown: PersonalCountdown;
+  quickScratchpad: string;
 }
 
 export interface MeroKhataBackup {
@@ -71,6 +203,14 @@ export interface MeroKhataBackup {
   transactions: Transaction[];
   creditLedger: CreditItem[];
   kharchaPlan: KharchaPlan;
+  savingsAccounts?: SavingsAccount[];
+  savingsGoals?: SavingsGoal[];
+  futureCosts?: FutureCost[];
+  recurringBills?: RecurringBill[];
+  wishlist?: WishlistItem[];
+  notes?: PersonalNote[];
+  dailyCheckIns?: DailyCheckIn[];
+  impulseSavedTotal?: number;
 }
 
 export interface SmartParseResult {
