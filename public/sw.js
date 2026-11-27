@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mero-khata-cache-v2';
+const CACHE_NAME = 'mero-khata-cache-v3';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -38,7 +38,11 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
+        if (
+          response &&
+          response.status === 200 &&
+          (response.type === 'basic' || response.type === 'cors')
+        ) {
           const responseClone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(request, responseClone);

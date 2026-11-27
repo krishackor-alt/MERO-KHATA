@@ -411,6 +411,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     step="any"
                     value={monthlyBudgetLimit}

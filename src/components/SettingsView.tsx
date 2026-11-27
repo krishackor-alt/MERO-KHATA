@@ -36,7 +36,11 @@ import {
   ThemeMode,
   Transaction,
 } from '../types';
-import { formatCalendarDate, toISODate } from '../utils/calendar';
+import {
+  diffDaysMidnight,
+  formatCalendarDate,
+  toISODate,
+} from '../utils/calendar';
 import { buildTransactionsCsv, downloadCsvFile } from '../utils/csvExport';
 import {
   ACCENT_THEMES,
@@ -447,6 +451,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     min="0.0001"
                     value={krwRateInput}
@@ -460,6 +465,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="any"
                     min="0.01"
                     value={gbpRateInput}
@@ -553,6 +559,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={settings.monthlyBudgetLimit}
@@ -879,6 +886,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 step="any"
                 required
@@ -1234,13 +1242,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {/* Backup, CSV Export, Onboarding & Start Fresh */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Backup, CSV Export & Workspace Reset
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                All data lives locally in your browser. Export a full JSON backup or formula-injection-safe CSV anytime.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Backup, CSV Export & Workspace Reset
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  All data lives locally in your browser. Export a full JSON backup or formula-injection-safe CSV anytime.
+                </p>
+              </div>
+              {(() => {
+                if (!settings.lastBackupAt) {
+                  return (
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                      Never backed up yet
+                    </span>
+                  );
+                }
+                const daysAgo = Math.max(
+                  0,
+                  diffDaysMidnight(settings.lastBackupAt, toISODate())
+                );
+                const fresh = daysAgo <= 7;
+                return (
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      fresh
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                    }`}
+                  >
+                    Last backed up:{' '}
+                    {formatCalendarDate(settings.lastBackupAt, settings.calendar)}{' '}
+                    ({daysAgo === 0 ? 'Today' : `${daysAgo}d ago`})
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="flex flex-wrap gap-2">

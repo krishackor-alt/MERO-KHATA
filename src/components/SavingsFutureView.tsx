@@ -491,6 +491,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 </select>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   required
@@ -580,6 +581,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                         <div className="flex items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
                           <input
                             type="number"
+                            inputMode="decimal"
                             min="0"
                             step="any"
                             value={adjustAmount}
@@ -666,6 +668,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="any"
                   required
@@ -676,6 +679,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   value={goalCurrent}
@@ -784,6 +788,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                           <div className="flex gap-2">
                             <input
                               type="number"
+                              inputMode="decimal"
                               min="1"
                               step="any"
                               value={contributeAmt}
@@ -894,6 +899,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="any"
                   required
@@ -1102,6 +1108,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="any"
                   required
@@ -1269,6 +1276,7 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                 />
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="1"
                   step="any"
                   required

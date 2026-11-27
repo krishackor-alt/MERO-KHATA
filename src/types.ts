@@ -211,6 +211,7 @@ export interface AppSettings {
   showHeaderQuickSwitchers: boolean;
   autoPrivacyOnLaunch: boolean;
   dashboardWidgets: DashboardWidgetsConfig;
+  lastBackupAt?: string | null;
 }
 
 export interface MeroKhataBackup {

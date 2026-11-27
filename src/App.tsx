@@ -1248,11 +1248,16 @@ export const App: React.FC = () => {
 
   // Backup, Restore, Start Fresh, & Reset Demo Data
   const handleExportBackup = () => {
+    const today = toISODate();
+    const updatedSettings: AppSettings = {
+      ...settings,
+      lastBackupAt: today,
+    };
     const backup: MeroKhataBackup = {
       app: 'mero-khata',
       version: 2,
       exportedAt: new Date().toISOString(),
-      settings,
+      settings: updatedSettings,
       transactions,
       creditLedger,
       kharchaPlan,
@@ -1271,11 +1276,12 @@ export const App: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mero-khata-backup-${toISODate()}.json`;
+    a.download = `mero-khata-backup-${today}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    handleUpdateSettings({ lastBackupAt: today });
   };
 
   const handleRestoreBackup = (backup: MeroKhataBackup) => {
@@ -1648,7 +1654,7 @@ export const App: React.FC = () => {
 
       {/* Single Clean Mobile + FAB (hidden in Settings) */}
       {activeView !== 'settings' && (
-        <div className="sm:hidden fixed right-4 bottom-20 z-30">
+        <div className="sm:hidden fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30">
           <button
             type="button"
             onClick={() => {
@@ -1668,7 +1674,7 @@ export const App: React.FC = () => {
       {/* Mobile Bottom Navigation Bar (5 Tabs) */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
       >
         <div className="grid grid-cols-5 gap-1">
           {navItems.map((item) => {

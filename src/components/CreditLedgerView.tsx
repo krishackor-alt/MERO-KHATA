@@ -347,6 +347,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   required
@@ -642,6 +643,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="any"
                             min="0.01"
                             max={remaining}

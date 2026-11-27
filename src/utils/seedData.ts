@@ -83,6 +83,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showScratchpad: true,
     showDailyCheckIn: true,
   },
+  lastBackupAt: null,
 };
 
 export interface FullPersonalSeedData {
