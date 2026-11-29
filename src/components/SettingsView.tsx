@@ -1,13 +1,18 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   Check,
+  ClipboardCopy,
+  ClipboardPaste,
   Database,
   Download,
   Eye,
   EyeOff,
   Globe,
+  HardDrive,
+  History,
   KeyRound,
   LayoutGrid,
   Moon,
@@ -15,6 +20,7 @@ import {
   Plus,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Sparkles,
   Sun,
   Tag,
@@ -56,17 +62,30 @@ import {
   verifyPin,
 } from '../utils/security';
 import { testGeminiApiKey } from '../utils/smartParser';
+import {
+  AutoSnapshot,
+  parseBackupJson,
+  StorageHealth,
+} from '../utils/storage';
 
 interface SettingsViewProps {
   settings: AppSettings;
   savingsAccounts: SavingsAccount[];
   allTransactions: Transaction[];
+  autoSnapshots: AutoSnapshot[];
+  storageHealth: StorageHealth | null;
   onBack: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onCurrencyChange: (newCurrency: CurrencyCode) => void;
   onUpdateExchangeRates: (rates: Record<CurrencyCode, number>) => void;
   onExportBackup: () => void;
+  onCopyBackupJson: () => Promise<boolean>;
   onRestoreBackup: (backup: MeroKhataBackup) => void;
+  onCreateCheckpoint: () => void;
+  onRestoreSnapshot: (snapshot: AutoSnapshot) => void;
+  onDeleteSnapshot: (snapshotId: string) => void;
+  onDownloadQuarantinedRaw: () => void;
+  onClearQuarantinedRaw: () => void;
   onStartFresh: () => void;
   onResetDemoData: () => void;
   onRerunOnboarding: () => void;
@@ -94,12 +113,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   savingsAccounts,
   allTransactions,
+  autoSnapshots,
+  storageHealth,
   onBack,
   onUpdateSettings,
   onCurrencyChange,
   onUpdateExchangeRates,
   onExportBackup,
+  onCopyBackupJson,
   onRestoreBackup,
+  onCreateCheckpoint,
+  onRestoreSnapshot,
+  onDeleteSnapshot,
+  onDownloadQuarantinedRaw,
+  onClearQuarantinedRaw,
   onStartFresh,
   onResetDemoData,
   onRerunOnboarding,
@@ -154,6 +181,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Data confirmation state
   const [confirmFresh, setConfirmFresh] = useState(false);
+  const [showPasteRestore, setShowPasteRestore] = useState(false);
+  const [pastedJson, setPastedJson] = useState('');
+  const [showSnapshots, setShowSnapshots] = useState(true);
   const [dataMessage, setDataMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -306,19 +336,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       try {
         const raw = event.target?.result;
         if (typeof raw !== 'string') throw new Error('Invalid file.');
-        const parsed = JSON.parse(raw) as MeroKhataBackup;
-        if (
-          !parsed ||
-          !Array.isArray(parsed.transactions) ||
-          !Array.isArray(parsed.creditLedger) ||
-          !parsed.settings
-        ) {
-          throw new Error('Invalid Mero Khata JSON backup format.');
-        }
+        const parsed = parseBackupJson(raw);
         onRestoreBackup(parsed);
         setDataMessage({
           type: 'success',
-          text: `Restored ${parsed.transactions.length} transactions successfully.`,
+          text: `Restored ${parsed.transactions.length} transactions successfully (previous state auto-saved in Safety Snapshots).`,
         });
       } catch (err) {
         setDataMessage({
@@ -330,6 +352,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
     };
     reader.readAsText(file);
+  };
+
+  const handlePasteRestore = () => {
+    try {
+      const parsed = parseBackupJson(pastedJson);
+      onRestoreBackup(parsed);
+      setPastedJson('');
+      setShowPasteRestore(false);
+      setDataMessage({
+        type: 'success',
+        text: `Restored ${parsed.transactions.length} transactions from pasted JSON.`,
+      });
+    } catch (err) {
+      setDataMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to parse pasted JSON.',
+      });
+    }
+  };
+
+  const handleCopyBackupClick = async () => {
+    const ok = await onCopyBackupJson();
+    setDataMessage(
+      ok
+        ? {
+            type: 'success',
+            text: 'Full JSON backup copied to clipboard (Gemini key excluded).',
+          }
+        : {
+            type: 'error',
+            text: 'Could not copy automatically. Use "Backup JSON" file download instead.',
+          }
+    );
   };
 
   const handleExportAllCsv = () => {
@@ -1379,15 +1434,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          {/* Backup, CSV Export, Onboarding & Start Fresh */}
+          {/* Data Protection & Safety Vault + Backup, CSV Export & Workspace Reset */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Backup, CSV Export & Workspace Reset
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                  <span>Data Protection, Backups & Safety Vault</span>
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  All data lives locally in your browser. Export a full JSON backup or formula-injection-safe CSV anytime.
+                  App updates never erase your data. Primary storage is mirrored to IndexedDB with automatic version migrations and local checkpoints.
                 </p>
               </div>
               {(() => {
@@ -1419,6 +1475,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })()}
             </div>
 
+            {/* Vault Health Pills */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                <Check className="w-3 h-3" />
+                Update-Safe Schema v{storageHealth?.schemaVersion ?? 2}
+              </span>
+              {storageHealth?.idbAvailable && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                  <HardDrive className="w-3 h-3" />
+                  IndexedDB Mirror Active
+                </span>
+              )}
+              {storageHealth && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border ${
+                    storageHealth.persisted
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
+                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+                  }`}
+                  title="Install / Add to Home Screen on mobile for persistent storage"
+                >
+                  {storageHealth.persisted
+                    ? 'Persistent Storage: Active'
+                    : 'Standard Storage (Add to Home Screen for persistence)'}
+                </span>
+              )}
+              {typeof storageHealth?.usageBytes === 'number' && (
+                <span className="px-2.5 py-1 rounded-full font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  Used: {Math.max(1, Math.round(storageHealth.usageBytes / 1024))} KB
+                </span>
+              )}
+            </div>
+
+            {/* Quarantined Corrupt Data Alert (only if triggered) */}
+            {storageHealth?.hasQuarantinedData && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-start gap-2 text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                  <div>
+                    <p className="font-bold">Quarantined Browser Data Found</p>
+                    <p className="opacity-90">
+                      Earlier unreadable browser storage was preserved here safely instead of overwritten.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onDownloadQuarantinedRaw}
+                    className="px-3 py-1.5 rounded-lg font-bold bg-amber-600 text-white hover:bg-amber-700 transition"
+                  >
+                    Download Raw
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearQuarantinedRaw}
+                    className="px-2.5 py-1.5 rounded-lg font-semibold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Quick Backup & Restore Actions */}
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -1427,6 +1548,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Backup JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyBackupClick}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition"
+              >
+                <ClipboardCopy className="w-3.5 h-3.5" />
+                <span>Copy Backup</span>
               </button>
 
               <input
@@ -1443,6 +1573,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Restore JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPasteRestore((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span>Paste Backup</span>
               </button>
 
               <button
@@ -1464,6 +1603,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
 
+            {showPasteRestore && (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Paste Mero Khata JSON Backup
+                </label>
+                <textarea
+                  rows={4}
+                  value={pastedJson}
+                  onChange={(e) => setPastedJson(e.target.value)}
+                  placeholder='{"app":"mero-khata",...}'
+                  className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePasteRestore}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-crimson-600 hover:bg-crimson-700 text-white"
+                  >
+                    Restore Pasted JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPasteRestore(false);
+                      setPastedJson('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
             {dataMessage && (
               <p
                 className={`text-xs font-semibold ${
@@ -1475,6 +1648,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {dataMessage.text}
               </p>
             )}
+
+            {/* Local Safety Snapshots (Auto-Checkpoints) */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSnapshots((prev) => !prev)}
+                  className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5"
+                >
+                  <History className="w-4 h-4 text-crimson-500" />
+                  <span>
+                    Local Safety Snapshots ({autoSnapshots.length}/5)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreateCheckpoint();
+                    setDataMessage({
+                      type: 'success',
+                      text: 'Saved a manual restore checkpoint.',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold bg-crimson-600 hover:bg-crimson-700 text-white transition"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Save Checkpoint</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Saved automatically before schema updates, restores, resets, and daily. Device Gemini API keys are never stored inside snapshots or backups.
+              </p>
+
+              {showSnapshots && (
+                <div className="space-y-2">
+                  {autoSnapshots.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">
+                      No local snapshots saved yet. Click "Save Checkpoint" or complete setup to create one automatically.
+                    </p>
+                  ) : (
+                    autoSnapshots.map((snap) => (
+                      <div
+                        key={snap.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {snap.label}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {snap.createdAt.slice(0, 16).replace('T', ' ')} •{' '}
+                            {snap.txCount} entries • {snap.currency}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRestoreSnapshot(snap);
+                              setDataMessage({
+                                type: 'success',
+                                text: `Restored "${snap.label}" safely.`,
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-crimson-500/10 text-crimson-600 dark:text-crimson-400 hover:bg-crimson-500/20 transition"
+                          >
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSnapshot(snap.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 transition"
+                            title="Delete snapshot"
+                            aria-label="Delete snapshot"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/25 space-y-2.5">
               <h4 className="text-xs font-bold text-rose-700 dark:text-rose-300">

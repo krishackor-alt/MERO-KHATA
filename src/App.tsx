@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
+  CheckCircle2,
   ClipboardList,
   HandCoins,
   LayoutDashboard,
   NotebookPen,
   PiggyBank,
   Plus,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -16,7 +20,6 @@ import {
   CurrencyCode,
   DailyCheckIn,
   FutureCost,
-  KharchaPlan,
   MeroKhataBackup,
   PersonalNote,
   QuickShortcut,
@@ -44,6 +47,27 @@ import {
   createInitialSeedData,
   DEFAULT_SETTINGS,
 } from './utils/seedData';
+import {
+  AutoSnapshot,
+  buildBackupPayload,
+  clearQuarantinedRaw,
+  CURRENT_SCHEMA_VERSION,
+  deleteAutoSnapshot,
+  getQuarantinedRaw,
+  InitialLoadResult,
+  listAutoSnapshots,
+  loadInitialStateSafe,
+  mergeSettingsWithDefaults,
+  migrateRawState,
+  persistPrimaryToLocalStorage,
+  readSnapshotsFromIdbVault,
+  readStateFromIdbVault,
+  requestPersistentStorage,
+  saveAutoSnapshot,
+  StorageHealth,
+  StoredAppState,
+  writeStateToIdbVault,
+} from './utils/storage';
 import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import {
@@ -65,123 +89,6 @@ import {
 } from './components/OnboardingSetup';
 import { PinLockScreen } from './components/PinLockScreen';
 
-const STORAGE_KEY = 'mero_khata_v1_state';
-
-interface StoredAppState {
-  settings: AppSettings;
-  transactions: Transaction[];
-  creditLedger: CreditItem[];
-  kharchaPlan: KharchaPlan;
-  savingsAccounts: SavingsAccount[];
-  savingsGoals: SavingsGoal[];
-  futureCosts: FutureCost[];
-  recurringBills: RecurringBill[];
-  wishlist: WishlistItem[];
-  notes: PersonalNote[];
-  dailyCheckIns: DailyCheckIn[];
-  impulseSavedTotal: number;
-}
-
-function mergeSettingsWithDefaults(
-  partial?: Partial<AppSettings>,
-  isExistingStorage = false
-): AppSettings {
-  const s = partial || {};
-  return {
-    ...DEFAULT_SETTINGS,
-    ...s,
-    onboardingComplete:
-      typeof s.onboardingComplete === 'boolean'
-        ? s.onboardingComplete
-        : isExistingStorage,
-    showHeaderQuickSwitchers:
-      typeof s.showHeaderQuickSwitchers === 'boolean'
-        ? s.showHeaderQuickSwitchers
-        : DEFAULT_SETTINGS.showHeaderQuickSwitchers,
-    autoPrivacyOnLaunch:
-      typeof s.autoPrivacyOnLaunch === 'boolean'
-        ? s.autoPrivacyOnLaunch
-        : DEFAULT_SETTINGS.autoPrivacyOnLaunch,
-    dashboardWidgets: s.dashboardWidgets
-      ? { ...DEFAULT_SETTINGS.dashboardWidgets, ...s.dashboardWidgets }
-      : { ...DEFAULT_SETTINGS.dashboardWidgets },
-    exchangeRatesToNPR: {
-      ...DEFAULT_SETTINGS.exchangeRatesToNPR,
-      ...(s.exchangeRatesToNPR || {}),
-    },
-    visibleCurrencies:
-      Array.isArray(s.visibleCurrencies) && s.visibleCurrencies.length > 0
-        ? s.visibleCurrencies
-        : DEFAULT_SETTINGS.visibleCurrencies,
-    customCategories: Array.isArray(s.customCategories)
-      ? s.customCategories
-      : DEFAULT_SETTINGS.customCategories,
-    quickShortcuts: Array.isArray(s.quickShortcuts)
-      ? s.quickShortcuts
-      : DEFAULT_SETTINGS.quickShortcuts,
-    countdown: s.countdown
-      ? { ...DEFAULT_SETTINGS.countdown, ...s.countdown }
-      : DEFAULT_SETTINGS.countdown,
-  };
-}
-
-function loadInitialState(): StoredAppState {
-  const seed = createInitialSeedData();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredAppState>;
-      if (
-        parsed &&
-        parsed.settings &&
-        Array.isArray(parsed.transactions) &&
-        Array.isArray(parsed.creditLedger) &&
-        parsed.kharchaPlan
-      ) {
-        const mergedSettings = mergeSettingsWithDefaults(parsed.settings, true);
-        if (mergedSettings.autoPrivacyOnLaunch) {
-          mergedSettings.privacyMode = true;
-        }
-        return {
-          settings: mergedSettings,
-          transactions: parsed.transactions,
-          creditLedger: parsed.creditLedger,
-          kharchaPlan: parsed.kharchaPlan,
-          savingsAccounts: Array.isArray(parsed.savingsAccounts)
-            ? parsed.savingsAccounts
-            : seed.savingsAccounts,
-          savingsGoals: Array.isArray(parsed.savingsGoals)
-            ? parsed.savingsGoals
-            : seed.savingsGoals,
-          futureCosts: Array.isArray(parsed.futureCosts)
-            ? parsed.futureCosts
-            : seed.futureCosts,
-          recurringBills: Array.isArray(parsed.recurringBills)
-            ? parsed.recurringBills
-            : seed.recurringBills,
-          wishlist: Array.isArray(parsed.wishlist)
-            ? parsed.wishlist
-            : seed.wishlist,
-          notes: Array.isArray(parsed.notes) ? parsed.notes : seed.notes,
-          dailyCheckIns: Array.isArray(parsed.dailyCheckIns)
-            ? parsed.dailyCheckIns
-            : seed.dailyCheckIns,
-          impulseSavedTotal:
-            typeof parsed.impulseSavedTotal === 'number'
-              ? parsed.impulseSavedTotal
-              : 0,
-        };
-      }
-    }
-  } catch {
-    // Fallback to initial state if localStorage is unavailable or corrupted
-  }
-  return {
-    settings: mergeSettingsWithDefaults(undefined, false),
-    ...seed,
-  };
-}
-
 function applyAccountDelta(
   accounts: SavingsAccount[],
   accountId: string | undefined,
@@ -202,9 +109,54 @@ function applyAccountDelta(
 }
 
 export const App: React.FC = () => {
-  const [appState, setAppState] = useState<StoredAppState>(() =>
-    loadInitialState()
+  const initialLoadRef = useRef<InitialLoadResult | null>(null);
+  if (!initialLoadRef.current) {
+    initialLoadRef.current = loadInitialStateSafe();
+  }
+  const initialLoad = initialLoadRef.current;
+
+  const [appState, setAppStateRaw] = useState<StoredAppState>(
+    () => initialLoad.state
   );
+  const userMutatedRef = useRef(false);
+  const setAppState: React.Dispatch<React.SetStateAction<StoredAppState>> =
+    useCallback((updater) => {
+      userMutatedRef.current = true;
+      setAppStateRaw(updater);
+    }, []);
+
+  const [storageReady, setStorageReady] = useState<boolean>(
+    () => initialLoad.source === 'localStorage'
+  );
+  const [autoSnapshots, setAutoSnapshots] = useState<AutoSnapshot[]>(() =>
+    listAutoSnapshots()
+  );
+  const [storageHealth, setStorageHealth] = useState<StorageHealth | null>(
+    null
+  );
+  const [recoveryBanner, setRecoveryBanner] = useState<{
+    type: 'info' | 'success' | 'warning';
+    title: string;
+    message: string;
+  } | null>(() => {
+    if (initialLoad.didMigrate) {
+      return {
+        type: 'info',
+        title: `Updated safely to Schema v${CURRENT_SCHEMA_VERSION}`,
+        message: `All existing data was preserved from v${initialLoad.fromVersion ?? 1} and an automatic pre-update snapshot was saved.`,
+      };
+    }
+    if (initialLoad.hadCorruptPrimary) {
+      return {
+        type: 'warning',
+        title: 'Checking local safety vault...',
+        message:
+          'Primary browser storage looked damaged, so your raw data was quarantined safely instead of overwritten.',
+      };
+    }
+    return null;
+  });
+
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [previousView, setPreviousView] =
     useState<Exclude<ActiveView, 'settings'>>('dashboard');
@@ -215,7 +167,7 @@ export const App: React.FC = () => {
 
   // PIN Lock state
   const [isUnlocked, setIsUnlocked] = useState<boolean>(
-    () => !appState.settings.pinHash
+    () => !initialLoad.state.settings.pinHash
   );
 
   // Add / Edit Entry Modal
@@ -238,14 +190,108 @@ export const App: React.FC = () => {
     impulseSavedTotal,
   } = appState;
 
-  // Persist state to localStorage
+  // Startup Persistent Storage request + IndexedDB vault recovery / hydration
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-    } catch {
-      // Ignore storage quota errors
+    let active = true;
+
+    const runStartupVaultCheck = async () => {
+      try {
+        const health = await requestPersistentStorage();
+        if (active) setStorageHealth(health);
+
+        if (initialLoad.source !== 'localStorage') {
+          const idbState = await readStateFromIdbVault();
+          const hasMeaningfulIdbData =
+            idbState &&
+            (initialLoad.hadCorruptPrimary ||
+              idbState.settings.onboardingComplete ||
+              idbState.transactions.length > 0 ||
+              idbState.notes.length > 0 ||
+              idbState.savingsAccounts.length > 0);
+
+          if (active && idbState && hasMeaningfulIdbData && !userMutatedRef.current) {
+            const restoredSettings = mergeSettingsWithDefaults(
+              idbState.settings,
+              true
+            );
+            if (restoredSettings.autoPrivacyOnLaunch) {
+              restoredSettings.privacyMode = true;
+            }
+            const restored: StoredAppState = {
+              ...idbState,
+              schemaVersion: CURRENT_SCHEMA_VERSION,
+              settings: restoredSettings,
+            };
+            setAppStateRaw(restored);
+            if (restoredSettings.pinHash) {
+              setIsUnlocked(false);
+            }
+            persistPrimaryToLocalStorage(restored);
+            setRecoveryBanner({
+              type: 'success',
+              title: 'Recovered from Local Safety Vault',
+              message: initialLoad.hadCorruptPrimary
+                ? 'Primary storage was damaged, so your data was automatically restored from the IndexedDB vault.'
+                : 'Your saved Mero Khata data was automatically restored from the IndexedDB safety vault.',
+            });
+          } else if (active && initialLoad.hadCorruptPrimary) {
+            const idbSnaps = await readSnapshotsFromIdbVault();
+            if (idbSnaps.length > 0) {
+              setAutoSnapshots(idbSnaps);
+            }
+            setRecoveryBanner({
+              type: 'warning',
+              title: 'Stored data quarantined for safety',
+              message:
+                'Open Settings -> Categories & Data to restore an auto-snapshot or download the quarantined raw data.',
+            });
+          }
+        } else {
+          const currentSnaps = listAutoSnapshots();
+          if (currentSnaps.length === 0) {
+            const idbSnaps = await readSnapshotsFromIdbVault();
+            if (active && idbSnaps.length > 0) {
+              setAutoSnapshots(idbSnaps);
+            }
+          }
+        }
+      } finally {
+        if (active) setStorageReady(true);
+      }
+    };
+
+    void runStartupVaultCheck();
+    return () => {
+      active = false;
+    };
+  }, [initialLoad]);
+
+  // Persist state to localStorage + IndexedDB mirror + daily rolling snapshot
+  useEffect(() => {
+    if (!storageReady) return;
+    persistPrimaryToLocalStorage(appState);
+
+    const idbTimer = setTimeout(() => {
+      void writeStateToIdbVault(appState);
+    }, 250);
+
+    if (appState.settings.onboardingComplete) {
+      const today = toISODate();
+      setAutoSnapshots((prev) => {
+        const alreadyToday = prev.some(
+          (s) => s.reason === 'daily-auto' && s.createdAt.slice(0, 10) === today
+        );
+        if (alreadyToday) return prev;
+        return saveAutoSnapshot(
+          appState,
+          'daily-auto',
+          `Daily auto-save (${today})`
+        );
+      });
     }
-  }, [appState]);
+
+    return () => clearTimeout(idbTimer);
+  }, [appState, storageReady]);
 
   // Apply Dark/Light theme class + Accent Color attribute + Theme meta color
   useEffect(() => {
@@ -307,6 +353,8 @@ export const App: React.FC = () => {
         convertCurrency(val, fromCurrency, newCurrency, rates);
 
       return {
+        ...prev,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
         settings: {
           ...prev.settings,
           currency: newCurrency,
@@ -400,6 +448,7 @@ export const App: React.FC = () => {
         : createCleanEmptyData();
 
       return {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
         settings: {
           ...prev.settings,
           onboardingComplete: true,
@@ -1246,30 +1295,10 @@ export const App: React.FC = () => {
     });
   };
 
-  // Backup, Restore, Start Fresh, & Reset Demo Data
+  // Backup, Restore, Snapshots, Quarantine, Start Fresh, & Reset Demo Data
   const handleExportBackup = () => {
     const today = toISODate();
-    const updatedSettings: AppSettings = {
-      ...settings,
-      lastBackupAt: today,
-    };
-    const backup: MeroKhataBackup = {
-      app: 'mero-khata',
-      version: 2,
-      exportedAt: new Date().toISOString(),
-      settings: updatedSettings,
-      transactions,
-      creditLedger,
-      kharchaPlan,
-      savingsAccounts,
-      savingsGoals,
-      futureCosts,
-      recurringBills,
-      wishlist,
-      notes,
-      dailyCheckIns,
-      impulseSavedTotal,
-    };
+    const backup = buildBackupPayload(appState, today);
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: 'application/json',
     });
@@ -1284,39 +1313,148 @@ export const App: React.FC = () => {
     handleUpdateSettings({ lastBackupAt: today });
   };
 
+  const handleCopyBackupJson = async (): Promise<boolean> => {
+    const today = toISODate();
+    const backup = buildBackupPayload(appState, today);
+    const jsonText = JSON.stringify(backup, null, 2);
+
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(jsonText);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = jsonText;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!copied) return false;
+      }
+      handleUpdateSettings({ lastBackupAt: today });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const handleRestoreBackup = (backup: MeroKhataBackup) => {
-    const seed = createInitialSeedData();
-    setAppState({
-      settings: mergeSettingsWithDefaults(backup.settings, true),
-      transactions: backup.transactions,
-      creditLedger: backup.creditLedger,
-      kharchaPlan: backup.kharchaPlan || seed.kharchaPlan,
-      savingsAccounts: Array.isArray(backup.savingsAccounts)
-        ? backup.savingsAccounts
-        : [],
-      savingsGoals: Array.isArray(backup.savingsGoals)
-        ? backup.savingsGoals
-        : [],
-      futureCosts: Array.isArray(backup.futureCosts) ? backup.futureCosts : [],
-      recurringBills: Array.isArray(backup.recurringBills)
-        ? backup.recurringBills
-        : [],
-      wishlist: Array.isArray(backup.wishlist) ? backup.wishlist : [],
-      notes: Array.isArray(backup.notes) ? backup.notes : [],
-      dailyCheckIns: Array.isArray(backup.dailyCheckIns)
-        ? backup.dailyCheckIns
-        : [],
-      impulseSavedTotal:
-        typeof backup.impulseSavedTotal === 'number'
-          ? backup.impulseSavedTotal
-          : 0,
-    });
+    const snapsBeforeRestore = saveAutoSnapshot(
+      appState,
+      'pre-restore',
+      'Before JSON restore'
+    );
+    setAutoSnapshots(snapsBeforeRestore);
+
+    const migrated = migrateRawState(backup, false);
+    if (migrated) {
+      setAppState({
+        ...migrated.state,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+      });
+    } else {
+      const seed = createInitialSeedData();
+      setAppState({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        settings: mergeSettingsWithDefaults(backup.settings, true),
+        transactions: backup.transactions,
+        creditLedger: backup.creditLedger,
+        kharchaPlan: backup.kharchaPlan || seed.kharchaPlan,
+        savingsAccounts: Array.isArray(backup.savingsAccounts)
+          ? backup.savingsAccounts
+          : [],
+        savingsGoals: Array.isArray(backup.savingsGoals)
+          ? backup.savingsGoals
+          : [],
+        futureCosts: Array.isArray(backup.futureCosts) ? backup.futureCosts : [],
+        recurringBills: Array.isArray(backup.recurringBills)
+          ? backup.recurringBills
+          : [],
+        wishlist: Array.isArray(backup.wishlist) ? backup.wishlist : [],
+        notes: Array.isArray(backup.notes) ? backup.notes : [],
+        dailyCheckIns: Array.isArray(backup.dailyCheckIns)
+          ? backup.dailyCheckIns
+          : [],
+        impulseSavedTotal:
+          typeof backup.impulseSavedTotal === 'number'
+            ? backup.impulseSavedTotal
+            : 0,
+      });
+    }
     setCycleOffset(0);
   };
 
+  const handleCreateManualCheckpoint = () => {
+    const label = `Manual checkpoint (${toISODate()})`;
+    const next = saveAutoSnapshot(appState, 'manual-checkpoint', label);
+    setAutoSnapshots(next);
+  };
+
+  const handleRestoreSnapshot = (snapshot: AutoSnapshot) => {
+    const snapsBefore = saveAutoSnapshot(
+      appState,
+      'pre-restore',
+      `Before restoring "${snapshot.label}"`
+    );
+    const migrated = migrateRawState(snapshot.state, false);
+    if (migrated) {
+      setAppState({
+        ...migrated.state,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+      });
+    } else {
+      setAppState({
+        ...snapshot.state,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+      });
+    }
+    setAutoSnapshots(snapsBefore);
+    setCycleOffset(0);
+    setRecoveryBanner({
+      type: 'success',
+      title: 'Snapshot restored',
+      message: `Restored "${snapshot.label}" (${snapshot.txCount} transactions).`,
+    });
+  };
+
+  const handleDeleteSnapshot = (snapshotId: string) => {
+    setAutoSnapshots(deleteAutoSnapshot(snapshotId));
+  };
+
+  const handleDownloadQuarantinedRaw = () => {
+    const quarantined = getQuarantinedRaw();
+    if (!quarantined) return;
+    const blob = new Blob([quarantined.raw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mero-khata-quarantined-${toISODate()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleClearQuarantinedRaw = () => {
+    clearQuarantinedRaw();
+    setStorageHealth((prev) =>
+      prev ? { ...prev, hasQuarantinedData: false } : prev
+    );
+  };
+
   const handleStartFresh = () => {
+    const nextSnaps = saveAutoSnapshot(
+      appState,
+      'pre-reset',
+      'Before Start Fresh reset'
+    );
+    setAutoSnapshots(nextSnaps);
+
     const empty = createCleanEmptyData();
     setAppState((prev) => ({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
       settings: {
         ...prev.settings,
         quickScratchpad: '',
@@ -1327,6 +1465,13 @@ export const App: React.FC = () => {
   };
 
   const handleResetDemoData = () => {
+    const nextSnaps = saveAutoSnapshot(
+      appState,
+      'pre-reset',
+      'Before loading demo data'
+    );
+    setAutoSnapshots(nextSnaps);
+
     setAppState((prev) => {
       const convertedSeed = convertSeedDataCurrency(
         createInitialSeedData(),
@@ -1334,6 +1479,7 @@ export const App: React.FC = () => {
         prev.settings.exchangeRatesToNPR
       );
       return {
+        schemaVersion: CURRENT_SCHEMA_VERSION,
         settings: mergeSettingsWithDefaults(
           {
             ...prev.settings,
@@ -1489,6 +1635,40 @@ export const App: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-5">
+        {recoveryBanner && (
+          <div
+            className={`mb-4 rounded-2xl border px-4 py-3 flex items-start justify-between gap-3 shadow-sm ${
+              recoveryBanner.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                : recoveryBanner.type === 'warning'
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200'
+                : 'bg-sky-500/10 border-sky-500/30 text-sky-800 dark:text-sky-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 text-xs">
+              {recoveryBanner.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
+              ) : recoveryBanner.type === 'warning' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-sky-500" />
+              )}
+              <div>
+                <p className="font-bold">{recoveryBanner.title}</p>
+                <p className="opacity-90 mt-0.5">{recoveryBanner.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRecoveryBanner(null)}
+              className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition"
+              aria-label="Dismiss notice"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {activeView === 'dashboard' && (
           <DashboardView
             settings={settings}
@@ -1518,6 +1698,7 @@ export const App: React.FC = () => {
             }
             onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
             onSaveDailyCheckIn={handleSaveDailyCheckIn}
+            onExportBackup={handleExportBackup}
             onOpenSettings={() => navigateTo('settings')}
             onNavigateToView={navigateTo}
           />
@@ -1639,12 +1820,20 @@ export const App: React.FC = () => {
             settings={settings}
             savingsAccounts={savingsAccounts}
             allTransactions={transactions}
+            autoSnapshots={autoSnapshots}
+            storageHealth={storageHealth}
             onBack={() => setActiveView(previousView)}
             onUpdateSettings={handleUpdateSettings}
             onCurrencyChange={handleCurrencyChange}
             onUpdateExchangeRates={handleUpdateExchangeRates}
             onExportBackup={handleExportBackup}
+            onCopyBackupJson={handleCopyBackupJson}
             onRestoreBackup={handleRestoreBackup}
+            onCreateCheckpoint={handleCreateManualCheckpoint}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onDeleteSnapshot={handleDeleteSnapshot}
+            onDownloadQuarantinedRaw={handleDownloadQuarantinedRaw}
+            onClearQuarantinedRaw={handleClearQuarantinedRaw}
             onStartFresh={handleStartFresh}
             onResetDemoData={handleResetDemoData}
             onRerunOnboarding={handleRerunOnboarding}

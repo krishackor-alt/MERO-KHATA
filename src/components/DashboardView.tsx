@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Edit3,
   Flame,
   HandCoins,
@@ -47,6 +48,7 @@ import {
   toISODate,
 } from '../utils/calendar';
 import { formatCurrency, getCategoryMeta } from '../utils/currency';
+import { BACKUP_REMINDER_SNOOZE_KEY } from '../utils/storage';
 import { MOOD_OPTIONS } from './NotesJournalView';
 
 interface DashboardViewProps {
@@ -67,6 +69,7 @@ interface DashboardViewProps {
   onUpdateScratchpad: (text: string) => void;
   onPromoteScratchpadToNote: () => void;
   onSaveDailyCheckIn: (entry: Omit<DailyCheckIn, 'updatedAt'>) => void;
+  onExportBackup?: () => void;
   onOpenSettings: () => void;
   onNavigateToView: (view: ActiveView) => void;
 }
@@ -89,6 +92,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateScratchpad,
   onPromoteScratchpadToNote,
   onSaveDailyCheckIn,
+  onExportBackup,
   onOpenSettings,
   onNavigateToView,
 }) => {
@@ -133,6 +137,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     existingTodayCheckIn?.reflection || ''
   );
   const [checkInSaved, setCheckInSaved] = useState(false);
+  const [backupReminderSnoozed, setBackupReminderSnoozed] = useState<boolean>(
+    () => {
+      try {
+        const raw = localStorage.getItem(BACKUP_REMINDER_SNOOZE_KEY);
+        if (!raw) return false;
+        return diffDaysMidnight(raw, todayISO) < 7;
+      } catch {
+        return false;
+      }
+    }
+  );
+
+  const showBackupReminder =
+    Boolean(onExportBackup) &&
+    settings.onboardingComplete &&
+    allTransactions.length >= 3 &&
+    !backupReminderSnoozed &&
+    (!settings.lastBackupAt ||
+      diffDaysMidnight(settings.lastBackupAt, todayISO) >= 14);
+
+  const handleSnoozeBackupReminder = () => {
+    try {
+      localStorage.setItem(BACKUP_REMINDER_SNOOZE_KEY, todayISO);
+    } catch {
+      // Ignore storage error
+    }
+    setBackupReminderSnoozed(true);
+  };
 
   // Cycle summary metrics + Spent Today + Safe-to-Spend + True Net Worth
   const metrics = useMemo(() => {
@@ -348,6 +380,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Subtle 14-day Offline Backup Reminder */}
+      {showBackupReminder && onExportBackup && (
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
+            <ShieldCheck className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>
+              {settings.lastBackupAt
+                ? `Last JSON backup was ${diffDaysMidnight(
+                    settings.lastBackupAt,
+                    todayISO
+                  )} days ago.`
+                : 'Save a quick JSON copy to protect against phone loss or browser resets.'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onExportBackup}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-amber-600 hover:bg-amber-700 text-white transition"
+            >
+              <Download className="w-3 h-3" />
+              <span>Backup JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSnoozeBackupReminder}
+              className="px-2 py-1 rounded-lg font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 transition"
+            >
+              Remind later
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Personal Milestone Countdown Banner */}
       {dashboardWidgets.showCountdown &&
         countdown.enabled &&
