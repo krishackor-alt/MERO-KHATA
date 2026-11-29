@@ -49,7 +49,13 @@ import {
   getAllCategories,
   roundForCurrency,
 } from '../utils/currency';
-import { hashPin, verifyPin } from '../utils/security';
+import {
+  getDeviceGeminiKey,
+  hashPin,
+  setDeviceGeminiKey,
+  verifyPin,
+} from '../utils/security';
+import { testGeminiApiKey } from '../utils/smartParser';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -131,6 +137,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [qsCategory, setQsCategory] = useState('Food & Dining');
   const [qsType, setQsType] = useState<'expense' | 'income'>('expense');
   const [qsAccountId, setQsAccountId] = useState('');
+
+  // Device-only Gemini API key state
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() =>
+    getDeviceGeminiKey()
+  );
+  const [hasSavedGeminiKey, setHasSavedGeminiKey] = useState(() =>
+    Boolean(getDeviceGeminiKey())
+  );
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [isTestingGemini, setIsTestingGemini] = useState(false);
+  const [geminiMessage, setGeminiMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Data confirmation state
   const [confirmFresh, setConfirmFresh] = useState(false);
@@ -1140,6 +1160,125 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
           </form>
+
+          {/* Device-Only Gemini AI Key for Smart Add */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Gemini AI Smart Add Key (Device-Only)
+                </h3>
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                  hasSavedGeminiKey
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-500'
+                }`}
+              >
+                {hasSavedGeminiKey ? 'Gemini AI Active' : 'Offline Parser Only'}
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Saved only in this device&apos;s browser storage so Smart Add works with Gemini directly on GitHub Pages & mobile. Never pushed to GitHub and never included in JSON backups.
+            </p>
+
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showGeminiKey ? 'text' : 'password'}
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  placeholder="Paste your Gemini API key..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full pl-3 pr-9 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGeminiKey((p) => !p)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  aria-label={showGeminiKey ? 'Hide key' : 'Show key'}
+                >
+                  {showGeminiKey ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {geminiMessage && (
+              <p
+                className={`text-xs font-semibold ${
+                  geminiMessage.type === 'success'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-500'
+                }`}
+              >
+                {geminiMessage.text}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = geminiKeyInput.trim();
+                  setDeviceGeminiKey(trimmed);
+                  setHasSavedGeminiKey(Boolean(trimmed));
+                  setGeminiMessage({
+                    type: trimmed ? 'success' : 'error',
+                    text: trimmed
+                      ? 'Gemini API key saved privately on this device.'
+                      : 'Please paste a valid key first.',
+                  });
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-crimson-600 hover:bg-crimson-700 text-white transition"
+              >
+                Save Key
+              </button>
+
+              <button
+                type="button"
+                disabled={isTestingGemini}
+                onClick={async () => {
+                  setIsTestingGemini(true);
+                  setGeminiMessage(null);
+                  const res = await testGeminiApiKey(geminiKeyInput);
+                  setGeminiMessage({
+                    type: res.ok ? 'success' : 'error',
+                    text: res.message,
+                  });
+                  setIsTestingGemini(false);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90 disabled:opacity-50 transition"
+              >
+                {isTestingGemini ? 'Testing...' : 'Test Connection'}
+              </button>
+
+              {hasSavedGeminiKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeviceGeminiKey('');
+                    setGeminiKeyInput('');
+                    setHasSavedGeminiKey(false);
+                    setGeminiMessage({
+                      type: 'success',
+                      text: 'Device Gemini key cleared. Using offline parser.',
+                    });
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition"
+                >
+                  Clear Key
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

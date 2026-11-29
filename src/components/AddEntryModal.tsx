@@ -26,6 +26,7 @@ import {
   roundForCurrency,
 } from '../utils/currency';
 import { parseSmartEntry } from '../utils/smartParser';
+import { getDeviceGeminiKey } from '../utils/security';
 
 export interface NewTransactionPayload {
   type: TransactionType;
@@ -163,7 +164,11 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
         query,
         currency,
         exchangeRatesToNPR,
-        toISODate()
+        toISODate(),
+        {
+          deviceApiKey: getDeviceGeminiKey(),
+          customCategories: customCategories.map((c) => c.name),
+        }
       );
       setSmartResult(result);
     } finally {
@@ -327,19 +332,30 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
 
           {mode === 'smart' ? (
             <div className="space-y-4">
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                <div className="font-bold flex items-center gap-1.5">
-                  <Wand2 className="w-4 h-4 text-amber-500" />
-                  <span>Natural-Language Smart Add</span>
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                <div className="font-bold flex items-center justify-between gap-2 flex-wrap">
+                  <span className="flex items-center gap-1.5">
+                    <Wand2 className="w-4 h-4 text-amber-500" />
+                    <span>Natural-Language Smart Add</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      getDeviceGeminiKey()
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {getDeviceGeminiKey()
+                      ? 'Device Gemini AI Active'
+                      : 'Offline Parser (Add Key in Settings)'}
+                  </span>
                 </div>
                 <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
-                  Type a phrase in plain English or Nepali terms. Uses{' '}
+                  Type a phrase in plain English or Nepali terms. Uses Gemini AI when configured on this device or via{' '}
                   <code className="px-1 py-0.5 rounded bg-amber-500/20">
                     /api/gemini/parse
-                  </code>{' '}
-                  when available and automatically falls back to the built-in
-                  client parser on GitHub Pages — without double-converting
-                  currencies.
+                  </code>
+                  , and falls back to the built-in offline parser automatically — without double-converting currencies.
                 </p>
               </div>
 

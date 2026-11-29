@@ -371,71 +371,276 @@ export function parseSmartEntryClientFallback(
   };
 }
 
+const BUILTIN_CATEGORIES = [
+  'Food & Dining',
+  'Groceries',
+  'Transport',
+  'Rent & Utilities',
+  'Shopping',
+  'Healthcare',
+  'Entertainment',
+  'Remittance & Family',
+  'Salary & Freelance',
+  'Education',
+  'Savings & Investment',
+  'Udharo / Credit',
+  'Others',
+];
+
+function buildGeminiPrompt(
+  text: string,
+  activeCurrency: CurrencyCode,
+  todayISO: string,
+  customCategories: string[] = []
+): string {
+  const categoryList = Array.from(
+    new Set([...BUILTIN_CATEGORIES, ...customCategories])
+  );
+  return `You are a financial transaction parser for "Mero Khata", a personal finance & udharo ledger app.
+Extract a structured JSON object from the user's natural language input.
+Reference today date: ${todayISO}.
+User's currently active currency: ${activeCurrency} (supported: NPR, KRW, GBP).
+
+IMPORTANT CURRENCY RULE (NO DOUBLE CONVERSION):
+- Return "rawAmount" as the exact numeric amount mentioned in the text (do NOT convert it yourself).
+- Return "detectedCurrency" as "NPR", "KRW", or "GBP" ONLY if the user explicitly specified a currency symbol or code (e.g. रु, Rs, NPR, ₩, KRW, won, £, GBP, pounds). If no currency was explicitly mentioned, set "detectedCurrency" to "${activeCurrency}".
+
+Allowed categories: ${categoryList.map((c) => `"${c}"`).join(' | ')}
+
+Return strictly valid JSON with these fields:
+{
+  "type": "expense" | "income" | "credit",
+  "rawAmount": number,
+  "detectedCurrency": "NPR" | "KRW" | "GBP",
+  "category": string,
+  "description": string,
+  "date": "YYYY-MM-DD",
+  "creditDirection": "payable" | "receivable",
+  "partyName": string,
+  "dueDate": "YYYY-MM-DD"
+}
+
+User input: "${text}"`;
+}
+
+function normalizeParsedPayload(
+  p: Record<string, unknown>,
+  input: string,
+  activeCurrency: CurrencyCode,
+  todayISO: string
+): RawParsePayload | null {
+  if (!p || typeof p.rawAmount !== 'number' || !Number.isFinite(p.rawAmount)) {
+    return null;
+  }
+  const validCurrency: CurrencyCode =
+    p.detectedCurrency === 'NPR' ||
+    p.detectedCurrency === 'KRW' ||
+    p.detectedCurrency === 'GBP'
+      ? p.detectedCurrency
+      : activeCurrency;
+
+  return {
+    type:
+      p.type === 'income' || p.type === 'credit' || p.type === 'expense'
+        ? p.type
+        : 'expense',
+    rawAmount: Number(p.rawAmount) || 0,
+    detectedCurrency: validCurrency,
+    category:
+      typeof p.category === 'string' && p.category.trim()
+        ? p.category.trim()
+        : 'Others',
+    description:
+      typeof p.description === 'string' && p.description.trim()
+        ? p.description.trim()
+        : input.trim(),
+    date:
+      typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date)
+        ? p.date
+        : todayISO,
+    creditDirection:
+      p.creditDirection === 'receivable' ? 'receivable' : 'payable',
+    partyName: typeof p.partyName === 'string' ? p.partyName : undefined,
+    dueDate:
+      typeof p.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate)
+        ? p.dueDate
+        : undefined,
+  };
+}
+
 /**
- * Parses natural-language input via optional `./api/gemini/parse` backend,
- * falling back to the client-side parser on static hosts (GitHub Pages) or offline.
+ * Tests connectivity and validity of a device-stored Gemini API key.
+ */
+export async function testGeminiApiKey(
+  apiKey: string
+): Promise<{ ok: boolean; message: string }> {
+  const key = apiKey.trim();
+  if (!key) {
+    return { ok: false, message: 'Please enter an API key first.' };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const response = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+          generationConfig: { maxOutputTokens: 8, temperature: 0 },
+        }),
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+
+    if (response.ok) {
+      return {
+        ok: true,
+        message: 'Connected! Gemini 2.5 Flash is ready on this device.',
+      };
+    }
+    const errBody = await response.json().catch(() => null);
+    const detail = errBody?.error?.message || `HTTP ${response.status}`;
+    return { ok: false, message: `Gemini rejected the key: ${detail}` };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? `Connection failed: ${err.message}`
+          : 'Network error testing Gemini API.',
+    };
+  }
+}
+
+/**
+ * Parses natural-language input via:
+ * 1) Device-stored Gemini API key (works directly on GitHub Pages / mobile PWA)
+ * 2) Optional local Express `./api/gemini/parse` backend
+ * 3) Built-in deterministic client-side parser when offline or unconfigured.
  * Guarantees currency is converted AT MOST ONCE.
  */
 export async function parseSmartEntry(
   input: string,
   activeCurrency: CurrencyCode,
   ratesToNPR: Record<CurrencyCode, number>,
-  todayISO: string = toISODate()
+  todayISO: string = toISODate(),
+  options?: { deviceApiKey?: string; customCategories?: string[] }
 ): Promise<SmartParseResult> {
   let rawPayload: RawParsePayload | null = null;
   let source: 'gemini-api' | 'client-fallback' = 'client-fallback';
+  const customCategories = options?.customCategories || [];
+  const deviceKey = (options?.deviceApiKey || '').trim();
 
-  // Try optional Express + Gemini backend with short timeout
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2400);
+  // Priority 1: Direct browser Gemini API (Device-Only BYOK for GitHub Pages / mobile)
+  if (deviceKey) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
 
-    const response = await fetch('./api/gemini/parse', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: input,
-        activeCurrency,
-        todayISO,
-      }),
-      signal: controller.signal,
-    });
+      const response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': deviceKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: buildGeminiPrompt(
+                      input,
+                      activeCurrency,
+                      todayISO,
+                      customCategories
+                    ),
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1,
+            },
+          }),
+          signal: controller.signal,
+        }
+      );
 
-    clearTimeout(timer);
+      clearTimeout(timer);
 
-    if (response.ok) {
-      const data = await response.json();
-      if (data?.parsed && typeof data.parsed.rawAmount === 'number') {
-        const p = data.parsed;
-        const validCurrency: CurrencyCode =
-          p.detectedCurrency === 'NPR' ||
-          p.detectedCurrency === 'KRW' ||
-          p.detectedCurrency === 'GBP'
-            ? p.detectedCurrency
-            : activeCurrency;
-
-        rawPayload = {
-          type:
-            p.type === 'income' || p.type === 'credit' || p.type === 'expense'
-              ? p.type
-              : 'expense',
-          rawAmount: Number(p.rawAmount) || 0,
-          detectedCurrency: validCurrency,
-          category: p.category || 'Others',
-          description: p.description || input.trim(),
-          date: p.date || todayISO,
-          creditDirection:
-            p.creditDirection === 'receivable' ? 'receivable' : 'payable',
-          partyName: p.partyName,
-          dueDate: p.dueDate,
-        };
-        source = 'gemini-api';
+      if (response.ok) {
+        const data = await response.json();
+        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof rawJson === 'string') {
+          const parsedObj = JSON.parse(rawJson) as Record<string, unknown>;
+          const normalized = normalizeParsedPayload(
+            parsedObj,
+            input,
+            activeCurrency,
+            todayISO
+          );
+          if (normalized) {
+            rawPayload = normalized;
+            source = 'gemini-api';
+          }
+        }
       }
+    } catch {
+      // Fall through to backend / client fallback
     }
-  } catch {
-    // Expected on static hosting (GitHub Pages) or when Express backend is not running
   }
 
+  // Priority 2: Optional local Express + Gemini backend
+  if (!rawPayload) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2400);
+
+      const response = await fetch('./api/gemini/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: input,
+          activeCurrency,
+          todayISO,
+          customCategories,
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data?.parsed && typeof data.parsed === 'object') {
+          const normalized = normalizeParsedPayload(
+            data.parsed as Record<string, unknown>,
+            input,
+            activeCurrency,
+            todayISO
+          );
+          if (normalized) {
+            rawPayload = normalized;
+            source = 'gemini-api';
+          }
+        }
+      }
+    } catch {
+      // Expected on static hosting (GitHub Pages) or when Express backend is not running
+    }
+  }
+
+  // Priority 3: Offline deterministic client-side parser
   if (!rawPayload) {
     rawPayload = parseSmartEntryClientFallback(input, activeCurrency, todayISO);
     source = 'client-fallback';
