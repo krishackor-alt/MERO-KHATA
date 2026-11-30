@@ -313,8 +313,13 @@ export const App: React.FC = () => {
   }, [settings.theme, settings.accentColor]);
 
   const cycleWindow = useMemo(() => {
-    return getSalaryCycleWindow(settings.salaryCycleDay, cycleOffset);
-  }, [settings.salaryCycleDay, cycleOffset]);
+    return getSalaryCycleWindow(
+      settings.salaryCycleDay,
+      cycleOffset,
+      undefined,
+      settings.calendar
+    );
+  }, [settings.salaryCycleDay, cycleOffset, settings.calendar]);
 
   const cycleTransactions = useMemo(() => {
     return transactions.filter((tx) => isDateInCycle(tx.date, cycleWindow));

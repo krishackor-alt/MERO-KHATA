@@ -546,6 +546,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 title="Change Salary Cycle Start Day in Settings"
               >
                 Cycle Day {settings.salaryCycleDay}
+                {calendar === 'BS' ? ' गते' : ''}
               </button>
             </div>
 

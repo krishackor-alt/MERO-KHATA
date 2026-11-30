@@ -100,7 +100,7 @@ export const Header: React.FC<HeaderProps> = ({
                           onClick={() => onCurrencyChange(code)}
                           className={`px-2 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 ${
                             active
-                              ? 'bg-white dark:bg-slate-900 text-crimson-600 dark:text-crimson-400 shadow-sm'
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                           }`}
                           title={`Switch currency to ${meta.name} (${meta.symbol})`}
@@ -112,7 +112,7 @@ export const Header: React.FC<HeaderProps> = ({
                     })}
                   </div>
                 ) : (
-                  <span className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-crimson-600 dark:text-crimson-400">
+                  <span className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
                     {CURRENCIES[currency].symbol} {currency}
                   </span>
                 )}

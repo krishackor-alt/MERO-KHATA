@@ -34,6 +34,7 @@ import {
   toISODate,
 } from '../utils/calendar';
 import { formatCurrency } from '../utils/currency';
+import { CalendarDateInput } from './CalendarDateInput';
 
 interface NotesJournalViewProps {
   settings: AppSettings;
@@ -511,10 +512,12 @@ export const NotesJournalView: React.FC<NotesJournalViewProps> = ({
                     ))}
                   </div>
 
-                  <input
-                    type="date"
+                  <CalendarDateInput
+                    calendar={calendar}
+                    allowClear
+                    placeholder="Linked date (Optional)"
                     value={linkedDate}
-                    onChange={(e) => setLinkedDate(e.target.value)}
+                    onChange={setLinkedDate}
                     className="px-2.5 py-1 rounded-lg text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
                     title="Optional linked date"
                   />

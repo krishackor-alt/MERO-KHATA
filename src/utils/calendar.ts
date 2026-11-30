@@ -80,54 +80,92 @@ export interface SalaryCycleWindow {
 }
 
 /**
- * Calculates the salary cycle window for a custom start day (1-31) and cycleOffset
- * (0 = current cycle containing today, -1 = previous cycle, +1 = next cycle, etc.)
+ * Calculates the salary cycle window for a custom start day (1-31 in AD, 1-32 in BS)
+ * and cycleOffset (0 = current cycle containing today, -1 = previous, +1 = next)
  * with accurate midnight-normalized day counts.
  */
 export function getSalaryCycleWindow(
   salaryCycleDay: number,
   cycleOffset = 0,
-  referenceDate?: Date | string
+  referenceDate?: Date | string,
+  calendarMode: CalendarMode = 'AD'
 ): SalaryCycleWindow {
   const today = normalizeMidnight(referenceDate);
-  const clampedDay = Math.max(1, Math.min(31, Math.round(salaryCycleDay || 1)));
 
-  // Determine the base cycle start month for cycleOffset === 0
-  const candidateThisMonth = getClampedDayInMonth(
-    today.getFullYear(),
-    today.getMonth(),
-    clampedDay
-  );
+  let startDate: Date;
+  let endDate: Date;
 
-  let baseStartYear = today.getFullYear();
-  let baseStartMonth = today.getMonth();
+  if (calendarMode === 'BS') {
+    const todayBs = adToBs(today);
+    const clampedDay = Math.max(1, Math.min(32, Math.round(salaryCycleDay || 1)));
+    const thisBsMonthStartDay = Math.min(
+      clampedDay,
+      getBsDaysInMonth(todayBs.year, todayBs.month)
+    );
 
-  if (diffDaysMidnight(candidateThisMonth, today) < 0) {
-    // Today is before this month's cycle start day, so current cycle started last month
-    baseStartMonth -= 1;
+    const baseBs =
+      todayBs.day < thisBsMonthStartDay
+        ? addBsMonths(todayBs.year, todayBs.month, -1)
+        : { year: todayBs.year, month: todayBs.month };
+
+    const targetBs = addBsMonths(baseBs.year, baseBs.month, cycleOffset);
+    const nextBs = addBsMonths(targetBs.year, targetBs.month, 1);
+
+    startDate = bsToAd(
+      targetBs.year,
+      targetBs.month,
+      Math.min(clampedDay, getBsDaysInMonth(targetBs.year, targetBs.month))
+    );
+    const nextCycleStartDate = bsToAd(
+      nextBs.year,
+      nextBs.month,
+      Math.min(clampedDay, getBsDaysInMonth(nextBs.year, nextBs.month))
+    );
+    endDate = addDaysMidnight(nextCycleStartDate, -1);
+  } else {
+    const clampedDay = Math.max(1, Math.min(31, Math.round(salaryCycleDay || 1)));
+
+    // Determine the base cycle start month for cycleOffset === 0
+    const candidateThisMonth = getClampedDayInMonth(
+      today.getFullYear(),
+      today.getMonth(),
+      clampedDay
+    );
+
+    const baseStartYear = today.getFullYear();
+    let baseStartMonth = today.getMonth();
+
+    if (diffDaysMidnight(candidateThisMonth, today) < 0) {
+      // Today is before this month's cycle start day, so current cycle started last month
+      baseStartMonth -= 1;
+    }
+
+    // Apply cycleOffset (in months)
+    const targetMonthDate = new Date(
+      baseStartYear,
+      baseStartMonth + cycleOffset,
+      1
+    );
+    startDate = getClampedDayInMonth(
+      targetMonthDate.getFullYear(),
+      targetMonthDate.getMonth(),
+      clampedDay
+    );
+
+    const nextCycleMonthDate = new Date(
+      targetMonthDate.getFullYear(),
+      targetMonthDate.getMonth() + 1,
+      1
+    );
+    const nextCycleStartDate = getClampedDayInMonth(
+      nextCycleMonthDate.getFullYear(),
+      nextCycleMonthDate.getMonth(),
+      clampedDay
+    );
+
+    // Cycle ends on the day before the next cycle starts (midnight-normalized)
+    endDate = addDaysMidnight(nextCycleStartDate, -1);
   }
-
-  // Apply cycleOffset (in months)
-  const targetMonthDate = new Date(baseStartYear, baseStartMonth + cycleOffset, 1);
-  const startDate = getClampedDayInMonth(
-    targetMonthDate.getFullYear(),
-    targetMonthDate.getMonth(),
-    clampedDay
-  );
-
-  const nextCycleMonthDate = new Date(
-    targetMonthDate.getFullYear(),
-    targetMonthDate.getMonth() + 1,
-    1
-  );
-  const nextCycleStartDate = getClampedDayInMonth(
-    nextCycleMonthDate.getFullYear(),
-    nextCycleMonthDate.getMonth(),
-    clampedDay
-  );
-
-  // Cycle ends on the day before the next cycle starts (midnight-normalized)
-  const endDate = addDaysMidnight(nextCycleStartDate, -1);
 
   const totalDays = Math.max(1, diffDaysMidnight(startDate, endDate) + 1);
   const isCurrentCycle =
@@ -234,6 +272,64 @@ export interface BSDate {
   day: number; // 1 - 32
   monthNameEn: string;
   monthNameNp: string;
+}
+
+export const BS_MIN_YEAR = 2075;
+export const BS_MAX_YEAR = 2090;
+
+export function getBsDaysInMonth(bsYear: number, bsMonth: number): number {
+  const mIdx = Math.max(0, Math.min(11, Math.round(bsMonth) - 1));
+  const yearTable = BS_MONTH_DAYS[bsYear];
+  if (yearTable) {
+    return yearTable[mIdx] ?? 30;
+  }
+  return 30;
+}
+
+export function addBsMonths(
+  bsYear: number,
+  bsMonth: number,
+  offsetMonths: number
+): { year: number; month: number } {
+  const totalMonths = bsYear * 12 + (bsMonth - 1) + Math.round(offsetMonths);
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonth = ((totalMonths % 12) + 12) % 12 + 1;
+  return { year: nextYear, month: nextMonth };
+}
+
+export function bsToAd(bsYear: number, bsMonth: number, bsDay: number): Date {
+  const safeYear = Math.round(bsYear);
+  const safeMonth = Math.max(1, Math.min(12, Math.round(bsMonth)));
+
+  if (safeYear >= BS_MIN_YEAR && safeYear <= BS_MAX_YEAR) {
+    let daysOffset = 0;
+    for (let y = BS_MIN_YEAR; y < safeYear; y++) {
+      const yearMonths = BS_MONTH_DAYS[y];
+      if (yearMonths) {
+        daysOffset += yearMonths.reduce((a, b) => a + b, 0);
+      }
+    }
+    const targetYearMonths = BS_MONTH_DAYS[safeYear];
+    for (let m = 1; m < safeMonth; m++) {
+      daysOffset += targetYearMonths[m - 1] ?? 30;
+    }
+    const maxDay = targetYearMonths[safeMonth - 1] ?? 30;
+    const safeDay = Math.max(1, Math.min(maxDay, Math.round(bsDay)));
+    daysOffset += safeDay - 1;
+    return addDaysMidnight(BS_ANCHOR_AD, daysOffset);
+  }
+
+  // Fallback inverse approximation for dates outside 2075-2090 BS
+  const approxAd = new Date(
+    safeYear,
+    safeMonth - 1,
+    Math.max(1, Math.min(31, Math.round(bsDay))),
+    0,
+    0,
+    0,
+    0
+  );
+  return addDaysMidnight(approxAd, -20714);
 }
 
 const BS_ANCHOR_AD = new Date(2018, 3, 14, 0, 0, 0, 0); // 2018-04-14 AD = 2075-01-01 BS

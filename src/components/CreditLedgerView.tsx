@@ -30,6 +30,7 @@ import {
   getExpenseCategories,
   roundForCurrency,
 } from '../utils/currency';
+import { CalendarDateInput } from './CalendarDateInput';
 
 export interface NewCreditLedgerPayload {
   direction: CreditDirection;
@@ -394,11 +395,11 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Entry Date ({formatCalendarDate(createdAt, calendar)})
                 </label>
-                <input
-                  type="date"
+                <CalendarDateInput
+                  calendar={calendar}
                   required
                   value={createdAt}
-                  onChange={(e) => setCreatedAt(e.target.value)}
+                  onChange={setCreatedAt}
                   className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
                 />
               </div>
@@ -407,11 +408,11 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Due Date ({formatCalendarDate(dueDate, calendar)})
                 </label>
-                <input
-                  type="date"
+                <CalendarDateInput
+                  calendar={calendar}
                   required
                   value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  onChange={setDueDate}
                   className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
                 />
               </div>

@@ -47,6 +47,7 @@ import {
   getExpenseCategories,
   roundForCurrency,
 } from '../utils/currency';
+import { CalendarDateInput } from './CalendarDateInput';
 
 interface SavingsFutureViewProps {
   settings: AppSettings;
@@ -687,10 +688,12 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                   placeholder={`Saved so far`}
                   className="px-3 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                 />
-                <input
-                  type="date"
+                <CalendarDateInput
+                  calendar={calendar}
+                  allowClear
+                  placeholder="Target date (Optional)"
                   value={goalDate}
-                  onChange={(e) => setGoalDate(e.target.value)}
+                  onChange={setGoalDate}
                   className="px-2.5 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                 />
                 <select
@@ -923,11 +926,11 @@ export const SavingsFutureView: React.FC<SavingsFutureViewProps> = ({
                   <label className="block text-[10px] text-slate-400 mb-0.5">
                     Target Date ({formatCalendarDate(fcDate, calendar)})
                   </label>
-                  <input
-                    type="date"
+                  <CalendarDateInput
+                    calendar={calendar}
                     required
                     value={fcDate}
-                    onChange={(e) => setFcDate(e.target.value)}
+                    onChange={setFcDate}
                     className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                   />
                 </div>

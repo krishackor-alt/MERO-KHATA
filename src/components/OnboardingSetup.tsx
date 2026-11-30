@@ -20,6 +20,11 @@ import {
   ThemeMode,
 } from '../types';
 import { ACCENT_THEMES, CURRENCIES } from '../utils/currency';
+import {
+  formatCycleRangeLabel,
+  getSalaryCycleWindow,
+  toDevanagariDigits,
+} from '../utils/calendar';
 
 export interface OnboardingResult {
   profileName: string;
@@ -103,6 +108,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   const handleFinish = (e: React.FormEvent) => {
     e.preventDefault();
     const parsedBudget = parseFloat(monthlyBudgetLimit);
+    const maxDay = calendar === 'BS' ? 32 : 31;
     onComplete({
       profileName: profileName.trim(),
       personalMotto: personalMotto.trim(),
@@ -110,7 +116,10 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
       accentColor,
       currency,
       calendar,
-      salaryCycleDay: Math.max(1, Math.min(31, Math.round(salaryCycleDay || 1))),
+      salaryCycleDay: Math.max(
+        1,
+        Math.min(maxDay, Math.round(salaryCycleDay || 1))
+      ),
       monthlyBudgetLimit:
         Number.isFinite(parsedBudget) && parsedBudget >= 0
           ? parsedBudget
@@ -289,55 +298,41 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   onClick={() => setStep(2)}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-crimson-600 hover:bg-crimson-700 text-white shadow-md shadow-crimson-600/20 transition"
                 >
-                  <span>Next: Currency & Date</span>
+                  <span>Next: Calendar & Budget</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
-          ) : (
+          ) : (() => {
+            const maxCycleDays = calendar === 'BS' ? 32 : 31;
+            const displayedCycleDay = Math.min(
+              maxCycleDays,
+              Math.max(1, salaryCycleDay || 1)
+            );
+            const cyclePreview = getSalaryCycleWindow(
+              displayedCycleDay,
+              0,
+              undefined,
+              calendar
+            );
+            const cyclePreviewLabel = formatCycleRangeLabel(
+              cyclePreview,
+              calendar
+            );
+
+            return (
             <div className="space-y-5">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-crimson-500" />
-                  <span>Choose Currency, Calendar & Start Mode</span>
+                  <span>Calendar, Salary Cycle & Budget</span>
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   Set your defaults once so your header stays clean. You can always edit these in Settings later.
                 </p>
               </div>
 
-              {/* Primary Currency */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Primary Currency
-                </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
-                    const meta = CURRENCIES[code];
-                    const selected = currency === code;
-                    return (
-                      <button
-                        key={code}
-                        type="button"
-                        onClick={() => handleCurrencySelect(code)}
-                        className={`p-3 rounded-2xl border text-center transition ${
-                          selected
-                            ? 'border-crimson-500 bg-crimson-500/10 text-crimson-600 dark:text-crimson-400'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <div className="text-lg font-extrabold">{meta.symbol}</div>
-                        <div className="text-xs font-bold mt-0.5">{code}</div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {meta.name}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Calendar System */}
+              {/* Calendar System First */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-crimson-500" />
@@ -356,7 +351,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                     <div>
                       <p className="text-xs font-bold">BS (विक्रम संवत्)</p>
                       <p className="text-[11px] text-slate-400">
-                        Bikram Sambat dates
+                        Bikram Sambat & BS cycle
                       </p>
                     </div>
                     {calendar === 'BS' && (
@@ -387,40 +382,82 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
               </div>
 
               {/* Salary Cycle Day & Monthly Budget */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Salary Cycle Start Day (1–31)
-                  </label>
-                  <select
-                    value={salaryCycleDay}
-                    onChange={(e) => setSalaryCycleDay(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                  >
-                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                      <option key={d} value={d}>
-                        Day {d} of every month
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {calendar === 'BS'
+                        ? 'BS Salary Cycle Start Day (१–३२ गते)'
+                        : 'AD Salary Cycle Start Day (1–31)'}
+                    </label>
+                    <select
+                      value={displayedCycleDay}
+                      onChange={(e) => setSalaryCycleDay(Number(e.target.value))}
+                      className="w-full px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                    >
+                      {Array.from({ length: maxCycleDays }, (_, i) => i + 1).map(
+                        (d) => (
+                          <option key={d} value={d}>
+                            {calendar === 'BS'
+                              ? `Day ${d} (${toDevanagariDigits(d)} गते) of BS month`
+                              : `Day ${d} of every month`}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Monthly Budget Limit ({CURRENCIES[currency].symbol})
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="any"
-                    value={monthlyBudgetLimit}
-                    onChange={(e) => {
-                      setBudgetEdited(true);
-                      setMonthlyBudgetLimit(e.target.value);
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                  />
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Monthly Budget Limit ({CURRENCIES[currency].symbol})
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={monthlyBudgetLimit}
+                      onChange={(e) => {
+                        setBudgetEdited(true);
+                        setMonthlyBudgetLimit(e.target.value);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Cycle preview: <strong className="text-slate-700 dark:text-slate-200">{cyclePreviewLabel}</strong> ({cyclePreview.totalDays} days)
+                </p>
+              </div>
+
+              {/* Understated Primary Currency */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Currency
+                </label>
+                <div
+                  className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700"
+                  role="group"
+                  aria-label="Primary Currency"
+                >
+                  {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
+                    const meta = CURRENCIES[code];
+                    const selected = currency === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => handleCurrencySelect(code)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          selected
+                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {code} ({meta.symbol})
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -496,7 +533,8 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                 </button>
               </div>
             </div>
-          )}
+            );
+          })()}
         </form>
       </div>
     </div>

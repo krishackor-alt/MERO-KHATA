@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  ChevronDown,
   ClipboardCopy,
   ClipboardPaste,
   Database,
@@ -43,8 +44,14 @@ import {
   Transaction,
 } from '../types';
 import {
+  adToBs,
+  bsToAd,
   diffDaysMidnight,
   formatCalendarDate,
+  formatCycleRangeLabel,
+  getBsDaysInMonth,
+  getSalaryCycleWindow,
+  toDevanagariDigits,
   toISODate,
 } from '../utils/calendar';
 import { buildTransactionsCsv, downloadCsvFile } from '../utils/csvExport';
@@ -67,6 +74,7 @@ import {
   parseBackupJson,
   StorageHealth,
 } from '../utils/storage';
+import { CalendarDateInput } from './CalendarDateInput';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -184,6 +192,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPasteRestore, setShowPasteRestore] = useState(false);
   const [pastedJson, setPastedJson] = useState('');
   const [showSnapshots, setShowSnapshots] = useState(true);
+  const [showBsCyclePicker, setShowBsCyclePicker] = useState(false);
+  const [showExchangeRates, setShowExchangeRates] = useState(false);
   const [dataMessage, setDataMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -469,241 +479,379 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* TAB 1: Regional & Budget */}
-      {activeTab === 'regional' && (
-        <div className="space-y-5">
-          {/* Primary Currency */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Primary Currency
+      {activeTab === 'regional' && (() => {
+        const todayISO = toISODate();
+        const todayBs = adToBs(todayISO);
+        const bsDaysThisMonth = getBsDaysInMonth(todayBs.year, todayBs.month);
+        const bsFirstWeekday = bsToAd(todayBs.year, todayBs.month, 1).getDay();
+        const maxCycleDays = settings.calendar === 'BS' ? 32 : 31;
+        const displayedCycleDay =
+          settings.calendar === 'BS'
+            ? Math.min(32, Math.max(1, settings.salaryCycleDay))
+            : Math.min(31, Math.max(1, settings.salaryCycleDay));
+        const activeCyclePreview = getSalaryCycleWindow(
+          settings.salaryCycleDay,
+          0,
+          todayISO,
+          settings.calendar
+        );
+        const activeCyclePreviewLabel = formatCycleRangeLabel(
+          activeCyclePreview,
+          settings.calendar
+        );
+
+        return (
+          <div className="space-y-5">
+            {/* FIRST CARD: Calendar Format, Salary Cycle & Monthly Budget */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-crimson-500" />
+                <span>Calendar Format, Salary Cycle & Monthly Budget</span>
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Switching converts all balances, budgets, future costs, and entries automatically.
-              </p>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
-                const meta = CURRENCIES[code];
-                const active = settings.currency === code;
-                return (
+
+              <div className="grid grid-cols-2 gap-3">
+                {(['BS', 'AD'] as CalendarMode[]).map((mode) => (
                   <button
-                    key={code}
+                    key={mode}
                     type="button"
-                    onClick={() => onCurrencyChange(code)}
-                    className={`p-3 rounded-2xl border text-center transition ${
-                      active
-                        ? 'border-crimson-500 bg-crimson-500/10 text-crimson-600 dark:text-crimson-400'
+                    onClick={() => {
+                      onUpdateSettings({ calendar: mode });
+                      if (mode === 'AD') setShowBsCyclePicker(false);
+                    }}
+                    className={`p-3 rounded-xl border text-left flex items-center justify-between transition ${
+                      settings.calendar === mode
+                        ? 'border-crimson-500 bg-crimson-500/10'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40'
                     }`}
                   >
-                    <div className="text-lg font-extrabold">{meta.symbol}</div>
-                    <div className="text-xs font-bold mt-0.5">{code}</div>
-                    <div className="text-[10px] text-slate-400">{meta.name}</div>
+                    <div>
+                      <p className="text-xs font-bold">
+                        {mode === 'BS' ? 'BS (विक्रम संवत्)' : 'AD (Gregorian)'}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {mode === 'BS'
+                          ? 'Nepali calendar & BS cycle'
+                          : 'International dates'}
+                      </p>
+                    </div>
+                    {settings.calendar === mode && (
+                      <Check className="w-4 h-4 text-crimson-500" />
+                    )}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
 
-            {/* Custom Exchange Rates */}
-            <form
-              onSubmit={handleSaveRates}
-              className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Exchange Rates (expressed in NPR)
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {settings.calendar === 'BS'
+                        ? 'BS Salary Cycle Start Day (१–३२ गते)'
+                        : 'AD Salary Cycle Start Day (1–31)'}
+                    </label>
+                    {settings.calendar === 'BS' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBsCyclePicker((prev) => !prev)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-crimson-600 dark:text-crimson-400 hover:underline"
+                      >
+                        <Calendar className="w-3 h-3" />
+                        <span>
+                          {showBsCyclePicker
+                            ? 'Hide BS Calendar'
+                            : 'Pick on BS Calendar'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={displayedCycleDay}
+                    onChange={(e) =>
+                      onUpdateSettings({ salaryCycleDay: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                  >
+                    {Array.from({ length: maxCycleDays }, (_, i) => i + 1).map(
+                      (d) => (
+                        <option key={d} value={d}>
+                          {settings.calendar === 'BS'
+                            ? `Day ${d} (${toDevanagariDigits(d)} गते)`
+                            : `Day ${d}`}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Monthly Budget Limit ({currencyMeta.symbol})
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={settings.monthlyBudgetLimit}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      onUpdateSettings({
+                        monthlyBudgetLimit:
+                          Number.isFinite(val) && val >= 0
+                            ? roundForCurrency(val, settings.currency)
+                            : 0,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+
+              {/* Live Current Cycle Preview */}
+              <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Current {settings.calendar} Cycle Preview:
                 </span>
-                {ratesSavedNote && (
-                  <span className="text-xs font-bold text-emerald-500">
-                    Rates Updated!
-                  </span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {activeCyclePreviewLabel} ({activeCyclePreview.totalDays} days)
+                </span>
+              </div>
+
+              {/* Inline BS Calendar Day Picker for Salary Cycle */}
+              {settings.calendar === 'BS' && showBsCyclePicker && (
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-white">
+                      {todayBs.monthNameEn} {todayBs.year} • {todayBs.monthNameNp}{' '}
+                      {toDevanagariDigits(todayBs.year)}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Tap a BS gate (गते) to start your cycle
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(
+                      (wd, idx) => (
+                        <div
+                          key={wd}
+                          className={idx === 6 ? 'text-rose-500' : undefined}
+                        >
+                          {wd}
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1">
+                    {Array.from({ length: bsFirstWeekday }).map((_, i) => (
+                      <div key={`cycle-empty-${i}`} className="h-9" />
+                    ))}
+                    {Array.from({ length: bsDaysThisMonth }, (_, i) => i + 1).map(
+                      (d) => {
+                        const selected = displayedCycleDay === d;
+                        const isToday = todayBs.day === d;
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ salaryCycleDay: d });
+                            }}
+                            className={`h-9 rounded-xl flex flex-col items-center justify-center leading-none border transition ${
+                              selected
+                                ? 'bg-crimson-600 text-white border-crimson-600 shadow-sm'
+                                : isToday
+                                ? 'bg-crimson-500/10 text-crimson-600 dark:text-crimson-400 border-crimson-500/40'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-crimson-400'
+                            }`}
+                          >
+                            <span className="text-xs font-bold">{d}</span>
+                            <span
+                              className={`text-[9px] mt-0.5 ${
+                                selected ? 'text-white/85' : 'text-slate-400'
+                              }`}
+                            >
+                              {toDevanagariDigits(d)}
+                            </span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Optional Header Quick Switchers */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 dark:text-white block">
+                      Show Currency & Calendar quick-switchers in Top Header
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Off by default for a clean daily header. Turn on if you switch often.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.showHeaderQuickSwitchers}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        showHeaderQuickSwitchers: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded text-crimson-600 focus:ring-crimson-500"
+                  />
+                </label>
+
+                {settings.showHeaderQuickSwitchers && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
+                      const meta = CURRENCIES[code];
+                      const checked = settings.visibleCurrencies.includes(code);
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => toggleCurrencyVisibility(code)}
+                          className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
+                            checked
+                              ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'border-slate-200 dark:border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          <span>
+                            {meta.symbol} {code}
+                          </span>
+                          {checked && <Check className="w-3.5 h-3.5" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    1 KRW (₩) in NPR (रु)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0.0001"
-                    value={krwRateInput}
-                    onChange={(e) => setKrwRateInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">
-                    1 GBP (£) in NPR (रु)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0.01"
-                    value={gbpRateInput}
-                    onChange={(e) => setGbpRateInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div className="flex items-end gap-2">
-                  <button
-                    type="submit"
-                    className="flex-1 py-1.5 px-3 rounded-xl text-xs font-bold bg-crimson-600 text-white hover:bg-crimson-700"
-                  >
-                    Save Rates
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setKrwRateInput(String(DEFAULT_RATES_TO_NPR.KRW));
-                      setGbpRateInput(String(DEFAULT_RATES_TO_NPR.GBP));
-                      onUpdateExchangeRates({ ...DEFAULT_RATES_TO_NPR });
-                      setRatesSavedNote(true);
-                      setTimeout(() => setRatesSavedNote(false), 2000);
-                    }}
-                    className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                    title="Reset to default rates"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-
-          {/* Calendar, Cycle Start Day & Monthly Budget */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-crimson-500" />
-              <span>Calendar Format, Salary Cycle & Monthly Budget</span>
-            </h3>
-
-            <div className="grid grid-cols-2 gap-3">
-              {(['BS', 'AD'] as CalendarMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => onUpdateSettings({ calendar: mode })}
-                  className={`p-3 rounded-xl border text-left flex items-center justify-between transition ${
-                    settings.calendar === mode
-                      ? 'border-crimson-500 bg-crimson-500/10'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40'
-                  }`}
-                >
-                  <div>
-                    <p className="text-xs font-bold">
-                      {mode === 'BS' ? 'BS (विक्रम संवत्)' : 'AD (Gregorian)'}
-                    </p>
-                    <p className="text-[11px] text-slate-400">
-                      {mode === 'BS' ? 'Nepali calendar dates' : 'International dates'}
-                    </p>
-                  </div>
-                  {settings.calendar === mode && (
-                    <Check className="w-4 h-4 text-crimson-500" />
-                  )}
-                </button>
-              ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Salary Cycle Start Day (1–31)
-                </label>
-                <select
-                  value={settings.salaryCycleDay}
-                  onChange={(e) =>
-                    onUpdateSettings({ salaryCycleDay: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                >
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                    <option key={d} value={d}>
-                      Day {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Monthly Budget Limit ({currencyMeta.symbol})
-                </label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  value={settings.monthlyBudgetLimit}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    onUpdateSettings({
-                      monthlyBudgetLimit:
-                        Number.isFinite(val) && val >= 0
-                          ? roundForCurrency(val, settings.currency)
-                          : 0,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                />
-              </div>
-            </div>
-
-            {/* Optional Header Quick Switchers */}
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
+            {/* SECOND CARD: Understated Currency & Optional Exchange Rates */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <span className="text-xs font-bold text-slate-800 dark:text-white block">
-                    Show Currency & Calendar quick-switchers in Top Header
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Off by default for a clean daily header. Turn on if you switch currencies often.
-                  </span>
+                  <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
+                    Currency
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Switching converts balances, budgets, and entries automatically.
+                  </p>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.showHeaderQuickSwitchers}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      showHeaderQuickSwitchers: e.target.checked,
-                    })
-                  }
-                  className="w-4 h-4 rounded text-crimson-600 focus:ring-crimson-500"
-                />
-              </label>
 
-              {settings.showHeaderQuickSwitchers && (
-                <div className="grid grid-cols-3 gap-2 pt-1">
+                <div
+                  className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700"
+                  role="group"
+                  aria-label="Primary Currency"
+                >
                   {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
                     const meta = CURRENCIES[code];
-                    const checked = settings.visibleCurrencies.includes(code);
+                    const active = settings.currency === code;
                     return (
                       <button
                         key={code}
                         type="button"
-                        onClick={() => toggleCurrencyVisibility(code)}
-                        className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                          checked
-                            ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-slate-200 dark:border-slate-800 text-slate-400'
+                        onClick={() => onCurrencyChange(code)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          active
+                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        <span>
-                          {meta.symbol} {code}
-                        </span>
-                        {checked && <Check className="w-3.5 h-3.5" />}
+                        {code} ({meta.symbol})
                       </button>
                     );
                   })}
                 </div>
-              )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowExchangeRates((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      showExchangeRates ? 'rotate-180' : ''
+                    }`}
+                  />
+                  <span>Custom exchange rates</span>
+                  {ratesSavedNote && (
+                    <span className="ml-1 font-bold text-emerald-500">
+                      Updated!
+                    </span>
+                  )}
+                </button>
+
+                {showExchangeRates && (
+                  <form
+                    onSubmit={handleSaveRates}
+                    className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                  >
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        1 KRW (₩) in NPR (रु)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0.0001"
+                        value={krwRateInput}
+                        onChange={(e) => setKrwRateInput(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        1 GBP (£) in NPR (रु)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0.01"
+                        value={gbpRateInput}
+                        onChange={(e) => setGbpRateInput(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                      />
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 py-1.5 px-3 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90"
+                      >
+                        Save Rates
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKrwRateInput(String(DEFAULT_RATES_TO_NPR.KRW));
+                          setGbpRateInput(String(DEFAULT_RATES_TO_NPR.GBP));
+                          onUpdateExchangeRates({ ...DEFAULT_RATES_TO_NPR });
+                          setRatesSavedNote(true);
+                          setTimeout(() => setRatesSavedNote(false), 2000);
+                        }}
+                        className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                        title="Reset to default rates"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* TAB 2: Profile & Look */}
       {activeTab === 'profile' && (
@@ -862,14 +1010,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <label className="block text-[11px] text-slate-500 mb-1">
                     Target ({formatCalendarDate(settings.countdown.targetDate, settings.calendar)})
                   </label>
-                  <input
-                    type="date"
+                  <CalendarDateInput
+                    calendar={settings.calendar}
                     value={settings.countdown.targetDate}
-                    onChange={(e) =>
+                    onChange={(isoDate) =>
                       onUpdateSettings({
                         countdown: {
                           ...settings.countdown,
-                          targetDate: e.target.value,
+                          targetDate: isoDate,
                         },
                       })
                     }
