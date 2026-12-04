@@ -15,12 +15,13 @@ import {
 import {
   AppSettings,
   CreditItem,
+  CreditTerm,
   SavingsAccount,
   SmartBatchEntry,
   TransactionType,
 } from '../types';
 import { CURRENCIES, CURRENCY_PRESETS, formatCurrency, getAllCategories, roundForCurrency } from '../utils/currency';
-import { formatCalendarDate, toISODate } from '../utils/calendar';
+import { addDaysMidnight, formatCalendarDate, toISODate } from '../utils/calendar';
 import { getDeviceGeminiKey } from '../utils/security';
 import { parseSmartBatch } from '../utils/smartParser';
 
@@ -62,6 +63,7 @@ interface SmartQuickLogBarProps {
   hasBatchUndo?: boolean;
   onOpenSettings?: () => void;
   onAfterSave?: () => void;
+  quickShortcutsSlot?: React.ReactNode;
   compact?: boolean;
 }
 
@@ -81,6 +83,7 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
   hasBatchUndo = false,
   onOpenSettings,
   onAfterSave,
+  quickShortcutsSlot,
   compact = false,
 }) => {
   const {
@@ -116,6 +119,7 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
     'gemini-api' | 'client-fallback' | null
   >(null);
   const [entries, setEntries] = useState<SmartBatchEntry[]>([]);
+  const [showExamples, setShowExamples] = useState<boolean>(compact);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState<{ count: number } | null>(null);
 
@@ -207,6 +211,7 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
         action: 'transaction',
         type: mode as TransactionType,
         creditDirection: undefined,
+        creditTerm: undefined,
         matchedCreditId: undefined,
         category:
           mode === 'income' && entry.category === 'Udharo / Credit'
@@ -217,14 +222,21 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
       });
     } else if (mode === 'credit-payable' || mode === 'credit-receivable') {
       const dir = mode === 'credit-receivable' ? 'receivable' : 'payable';
+      const term: CreditTerm = entry.creditTerm || 'short-term';
       updateEntry(entry.id, {
         action: 'transaction',
         type: 'credit',
         creditDirection: dir,
+        creditTerm: term,
         matchedCreditId: undefined,
         partyName:
           entry.partyName ||
           (dir === 'receivable' ? 'Friend / Contact' : 'Local Shop / Contact'),
+        dueDate:
+          entry.dueDate ||
+          toISODate(
+            addDaysMidnight(entry.date, term === 'long-term' ? 180 : 14)
+          ),
         category: 'Udharo / Credit',
       });
     } else if (mode === 'credit-settlement') {
@@ -272,53 +284,59 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
 
   const containerClasses = compact
     ? 'space-y-3'
-    : 'rounded-2xl bg-gradient-to-br from-white via-white to-crimson-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-crimson-950/25 border border-crimson-500/20 dark:border-crimson-500/25 p-4 sm:p-5 shadow-md space-y-3.5 transition-all';
+    : 'rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-md space-y-3 transition-all';
 
   return (
     <section aria-label="AI Quick Log" className={containerClasses}>
-      {/* Top Bar */}
+      {/* Sleek Compact Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-crimson-500 to-amber-500 animate-gradientShift text-white flex items-center justify-center shadow-sm">
-            <Sparkles className="w-4 h-4" />
+          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-crimson-500 via-rose-500 to-amber-500 animate-gradientShift text-white flex items-center justify-center shadow-sm shrink-0">
+            <Sparkles className="w-3.5 h-3.5" />
           </div>
-          <div>
-            <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <span>AI Quick-Log (एकै वाक्यमा रेकर्ड)</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+              AI Quick-Log
             </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Write one or more expenses, loans, or repayments in a single sentence.
-            </p>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                hasDeviceKey
+                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <Cpu className="w-2.5 h-2.5" />
+              <span>{hasDeviceKey ? 'Gemini AI' : 'Offline Smart'}</span>
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-              hasDeviceKey
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            <Cpu className="w-3 h-3" />
-            <span>{hasDeviceKey ? 'Gemini AI Active' : 'Offline Smart'}</span>
-          </span>
+        <div className="flex items-center gap-2">
+          {!compact && (
+            <button
+              type="button"
+              onClick={() => setShowExamples((prev) => !prev)}
+              className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-crimson-600 dark:hover:text-crimson-400 transition"
+            >
+              {showExamples ? 'Hide examples' : 'Examples'}
+            </button>
+          )}
           {!hasDeviceKey && onOpenSettings && (
             <button
               type="button"
               onClick={onOpenSettings}
-              className="text-[11px] font-bold text-crimson-600 dark:text-crimson-400 hover:underline px-1.5 py-0.5"
+              className="text-[11px] font-bold text-crimson-600 dark:text-crimson-400 hover:underline"
             >
-              Add Key
+              Add Gemini Key
             </button>
           )}
         </div>
       </div>
 
       {/* Natural Language Sentence Bar */}
-      <div className="relative rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 focus-within:border-crimson-500 focus-within:ring-2 focus-within:ring-crimson-500/20 transition p-2.5">
+      <div className="relative rounded-2xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 focus-within:border-crimson-500 focus-within:ring-2 focus-within:ring-crimson-500/20 transition p-2.5">
         <textarea
-          rows={2}
+          rows={compact ? 2 : 1}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -328,16 +346,16 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
             }
           }}
           placeholder={preset.smartPlaceholder}
-          className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none resize-none pr-2"
+          className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none resize-none pr-1 min-h-[28px]"
         />
 
-        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80">
+        <div className="flex items-center justify-between gap-2 pt-1.5 mt-1 border-t border-slate-200/70 dark:border-slate-800/80">
           <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold text-slate-600 dark:text-slate-300">
               {currencyMeta.flag} {currency} ({currencyMeta.symbol})
             </span>
             <span className="hidden sm:inline">
-              • Ctrl+Enter to parse
+              • Sentence → Expenses, Udharo & Loans
             </span>
           </div>
 
@@ -346,7 +364,7 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
               <button
                 type="button"
                 onClick={handleToggleVoice}
-                className={`p-2 rounded-xl border text-xs font-bold transition ${
+                className={`p-1.5 sm:p-2 rounded-xl border text-xs font-bold transition ${
                   isListening
                     ? 'bg-crimson-600 text-white border-crimson-600 animate-micPulse'
                     : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-crimson-400 hover:text-crimson-600'
@@ -355,9 +373,9 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
                 aria-label="Voice input"
               >
                 {isListening ? (
-                  <MicOff className="w-4 h-4" />
+                  <MicOff className="w-3.5 h-3.5" />
                 ) : (
-                  <Mic className="w-4 h-4" />
+                  <Mic className="w-3.5 h-3.5" />
                 )}
               </button>
             )}
@@ -366,7 +384,7 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
               type="button"
               onClick={() => void handleParse()}
               disabled={isParsing}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-crimson-600 to-crimson-700 hover:opacity-95 active:scale-95 text-white shadow-sm shadow-crimson-600/25 disabled:opacity-60 transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-crimson-600 to-crimson-700 hover:opacity-95 active:scale-95 text-white shadow-sm shadow-crimson-600/25 disabled:opacity-60 transition"
             >
               {isParsing ? (
                 <>
@@ -384,25 +402,34 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
         </div>
       </div>
 
-      {/* Currency-Aware Interactive Example Chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-          Try ({currency}):
-        </span>
-        {preset.smartExamples.map((ex) => (
-          <button
-            key={ex}
-            type="button"
-            onClick={() => {
-              setPrompt(ex);
-              void handleParse(ex);
-            }}
-            className="text-[11px] px-2.5 py-1 rounded-full bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-crimson-400 hover:text-crimson-600 dark:hover:text-crimson-400 active:scale-95 whitespace-nowrap transition"
-          >
-            {ex}
-          </button>
-        ))}
-      </div>
+      {/* Currency-Aware Interactive Example Chips (expandable on Dashboard, always visible in Modal) */}
+      {showExamples && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 animate-slideUp">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+            Try ({currency}):
+          </span>
+          {preset.smartExamples.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              onClick={() => {
+                setPrompt(ex);
+                void handleParse(ex);
+              }}
+              className="text-[11px] px-2.5 py-1 rounded-full bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-crimson-400 hover:text-crimson-600 dark:hover:text-crimson-400 active:scale-95 whitespace-nowrap transition"
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Optional Embedded 1-Tap Quick Spend Slot */}
+      {quickShortcutsSlot && (
+        <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80">
+          {quickShortcutsSlot}
+        </div>
+      )}
 
       {errorMsg && (
         <p className="text-xs font-semibold text-rose-500 animate-slideUp">
@@ -514,6 +541,38 @@ export const SmartQuickLogBar: React.FC<SmartQuickLogBarProps> = ({
                           <option value="credit-settlement">Repay Open Debt</option>
                         )}
                       </select>
+
+                      {entry.type === 'credit' &&
+                        entry.action === 'transaction' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextTerm: CreditTerm =
+                                entry.creditTerm === 'long-term'
+                                  ? 'short-term'
+                                  : 'long-term';
+                              updateEntry(entry.id, {
+                                creditTerm: nextTerm,
+                                dueDate: toISODate(
+                                  addDaysMidnight(
+                                    entry.date,
+                                    nextTerm === 'long-term' ? 180 : 14
+                                  )
+                                ),
+                              });
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              entry.creditTerm === 'long-term'
+                                ? 'bg-violet-500/15 border-violet-500/35 text-violet-700 dark:text-violet-300'
+                                : 'bg-sky-500/15 border-sky-500/35 text-sky-700 dark:text-sky-300'
+                            }`}
+                            title="Toggle Short-Term vs Long-Term Loan"
+                          >
+                            {entry.creditTerm === 'long-term'
+                              ? '🏛️ Long-Term'
+                              : '⚡ Short-Term'}
+                          </button>
+                        )}
                     </div>
 
                     <div className="flex items-center gap-1.5">

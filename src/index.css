@@ -197,13 +197,101 @@
   animation: successPop 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatBlob {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(-12px, 10px) scale(1.07);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes drawLine {
+  from {
+    stroke-dashoffset: 420;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-viewEnter {
+  animation: viewEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-floatBlob {
+  animation: floatBlob 10s ease-in-out infinite;
+}
+
+.animate-floatBlobSlow {
+  animation: floatBlob 14s ease-in-out infinite reverse;
+}
+
+.animate-shimmer {
+  background-size: 200% 100%;
+  animation: shimmerSweep 3.8s linear infinite;
+}
+
+.animate-drawLine {
+  stroke-dasharray: 420;
+  animation: drawLine 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.card-interactive {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.card-interactive:hover {
+  transform: translateY(-2px);
+}
+
+.card-interactive:active {
+  transform: scale(0.985);
+}
+
+.glass-surface {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-shake,
   .animate-slideUp,
   .animate-popIn,
   .animate-gradientShift,
   .animate-micPulse,
-  .animate-successPop {
+  .animate-successPop,
+  .animate-viewEnter,
+  .animate-floatBlob,
+  .animate-floatBlobSlow,
+  .animate-shimmer,
+  .animate-drawLine {
     animation: none !important;
+  }
+  .card-interactive:hover,
+  .card-interactive:active {
+    transform: none !important;
   }
 }

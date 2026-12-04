@@ -8,15 +8,19 @@ import {
   Clock,
   HandCoins,
   History,
+  Landmark,
   Link2,
   Plus,
+  RefreshCw,
   Trash2,
   User,
+  Zap,
 } from 'lucide-react';
 import {
   AppSettings,
   CreditDirection,
   CreditItem,
+  CreditTerm,
 } from '../types';
 import {
   addDaysMidnight,
@@ -34,6 +38,7 @@ import { CalendarDateInput } from './CalendarDateInput';
 
 export interface NewCreditLedgerPayload {
   direction: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName: string;
   description: string;
   totalAmount: number;
@@ -52,6 +57,7 @@ interface CreditLedgerViewProps {
     note: string,
     recordCashTx: boolean
   ) => void;
+  onToggleCreditTerm: (creditId: string) => void;
   onDeleteCreditItem: (creditId: string) => void;
   onNavigateToDashboard: () => void;
 }
@@ -61,6 +67,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
   creditLedger,
   onAddCreditItem,
   onRecordPayment,
+  onToggleCreditTerm,
   onDeleteCreditItem,
   onNavigateToDashboard,
 }) => {
@@ -75,10 +82,12 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
   const [activeTab, setActiveTab] = useState<
     'all' | 'payable' | 'receivable' | 'settled'
   >('all');
+  const [termFilter, setTermFilter] = useState<'all' | CreditTerm>('all');
   const [showAddForm, setShowAddForm] = useState(false);
 
   // Add form state
   const [direction, setDirection] = useState<CreditDirection>('payable');
+  const [creditTerm, setCreditTerm] = useState<CreditTerm>('short-term');
   const [partyName, setPartyName] = useState('');
   const [description, setDescription] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
@@ -87,6 +96,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
   const [dueDate, setDueDate] = useState(
     toISODate(addDaysMidnight(todayISO, 14))
   );
+  const [dueDateManuallySet, setDueDateManuallySet] = useState(false);
 
   // Partial payment drawer state
   const [payingCreditId, setPayingCreditId] = useState<string | null>(null);
@@ -101,18 +111,54 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
     let receivableCount = 0;
     let settledCount = 0;
 
+    let shortTermPayable = 0;
+    let shortTermReceivable = 0;
+    let shortTermCount = 0;
+
+    let longTermPayable = 0;
+    let longTermReceivable = 0;
+    let longTermTotalOriginal = 0;
+    let longTermTotalPaid = 0;
+    let longTermCount = 0;
+
     for (const item of creditLedger) {
       const remaining = Math.max(0, item.totalAmount - item.paidAmount);
+      const term: CreditTerm =
+        item.creditTerm === 'long-term' ? 'long-term' : 'short-term';
+
       if (item.status === 'settled' || remaining <= 0) {
         settledCount++;
       } else if (item.direction === 'payable') {
         totalPayableRemaining += remaining;
         payableCount++;
+        if (term === 'long-term') {
+          longTermPayable += remaining;
+        } else {
+          shortTermPayable += remaining;
+        }
       } else {
         totalReceivableRemaining += remaining;
         receivableCount++;
+        if (term === 'long-term') {
+          longTermReceivable += remaining;
+        } else {
+          shortTermReceivable += remaining;
+        }
+      }
+
+      if (term === 'long-term') {
+        longTermCount++;
+        longTermTotalOriginal += item.totalAmount;
+        longTermTotalPaid += Math.min(item.totalAmount, item.paidAmount);
+      } else {
+        shortTermCount++;
       }
     }
+
+    const longTermPaidPct =
+      longTermTotalOriginal > 0
+        ? Math.min(100, (longTermTotalPaid / longTermTotalOriginal) * 100)
+        : 0;
 
     return {
       totalPayableRemaining,
@@ -121,12 +167,25 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
       payableCount,
       receivableCount,
       settledCount,
+      shortTermPayable,
+      shortTermReceivable,
+      shortTermCount,
+      longTermPayable,
+      longTermReceivable,
+      longTermCount,
+      longTermPaidPct,
+      longTermTotalOriginal,
+      longTermTotalPaid,
     };
   }, [creditLedger]);
 
   const filteredItems = useMemo(() => {
     return creditLedger
       .filter((item) => {
+        const itemTerm: CreditTerm =
+          item.creditTerm === 'long-term' ? 'long-term' : 'short-term';
+        if (termFilter !== 'all' && itemTerm !== termFilter) return false;
+
         const isSettled =
           item.status === 'settled' || item.paidAmount >= item.totalAmount;
         if (activeTab === 'settled') return isSettled;
@@ -137,7 +196,18 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
         return true;
       })
       .sort((a, b) => (a.dueDate > b.dueDate ? 1 : -1));
-  }, [creditLedger, activeTab]);
+  }, [creditLedger, activeTab, termFilter]);
+
+  const handleSelectNewTerm = (nextTerm: CreditTerm) => {
+    setCreditTerm(nextTerm);
+    if (!dueDateManuallySet) {
+      setDueDate(
+        toISODate(
+          addDaysMidnight(createdAt, nextTerm === 'long-term' ? 180 : 14)
+        )
+      );
+    }
+  };
 
   const handleCreateCredit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,6 +216,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
 
     onAddCreditItem({
       direction,
+      creditTerm,
       partyName: partyName.trim(),
       description:
         description.trim() ||
@@ -159,6 +230,7 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
     setPartyName('');
     setDescription('');
     setTotalAmount('');
+    setDueDateManuallySet(false);
     setShowAddForm(false);
   };
 
@@ -290,11 +362,114 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
           </div>
         </div>
 
+        {/* Short-Term vs Long-Term Split Cards (Click to Filter) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-4">
+          <button
+            type="button"
+            onClick={() =>
+              setTermFilter((curr) =>
+                curr === 'short-term' ? 'all' : 'short-term'
+              )
+            }
+            className={`text-left p-4 rounded-2xl border transition-all card-interactive ${
+              termFilter === 'short-term'
+                ? 'bg-sky-500/10 border-sky-500 shadow-sm'
+                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-sky-400'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-700 dark:text-sky-300">
+                <Zap className="w-4 h-4 text-sky-500" />
+                <span>Short-Term Udharo (छोटो अवधि)</span>
+              </span>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                {summary.shortTermCount} {summary.shortTermCount === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-3 text-xs">
+              <span>
+                To Pay:{' '}
+                <strong className="text-amber-600 dark:text-amber-400">
+                  {formatCurrency(summary.shortTermPayable, currency, {
+                    privacyMode,
+                  })}
+                </strong>
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">•</span>
+              <span>
+                To Receive:{' '}
+                <strong className="text-cyan-600 dark:text-cyan-400">
+                  {formatCurrency(summary.shortTermReceivable, currency, {
+                    privacyMode,
+                  })}
+                </strong>
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1.5">
+              Daily/weekly udharo — counted toward your monthly cycle budget.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setTermFilter((curr) =>
+                curr === 'long-term' ? 'all' : 'long-term'
+              )
+            }
+            className={`text-left p-4 rounded-2xl border transition-all card-interactive ${
+              termFilter === 'long-term'
+                ? 'bg-violet-500/10 border-violet-500 shadow-sm'
+                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-violet-400'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-violet-700 dark:text-violet-300">
+                <Landmark className="w-4 h-4 text-violet-500" />
+                <span>Long-Term Loans (दीर्घकालीन ऋण)</span>
+              </span>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                {summary.longTermCount} {summary.longTermCount === 1 ? 'loan' : 'loans'}
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-baseline gap-3 text-xs">
+              <span>
+                Owed:{' '}
+                <strong className="text-rose-600 dark:text-rose-400">
+                  {formatCurrency(summary.longTermPayable, currency, {
+                    privacyMode,
+                  })}
+                </strong>
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">•</span>
+              <span>
+                To Collect:{' '}
+                <strong className="text-emerald-600 dark:text-emerald-400">
+                  {formatCurrency(summary.longTermReceivable, currency, {
+                    privacyMode,
+                  })}
+                </strong>
+              </span>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500 transition-all duration-700"
+                  style={{ width: `${summary.longTermPaidPct}%` }}
+                />
+              </div>
+              <span className="text-[10px] font-bold text-violet-600 dark:text-violet-300">
+                {summary.longTermPaidPct.toFixed(0)}% paid
+              </span>
+            </div>
+          </button>
+        </div>
+
         {/* Inline Add New Credit / Debt Form */}
         {showAddForm && (
           <form
             onSubmit={handleCreateCredit}
-            className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4"
+            className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4 animate-slideUp"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -324,6 +499,49 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                 }`}
               >
                 Accounts Receivable — To Receive (उठाउनुपर्ने सापटी)
+              </button>
+            </div>
+
+            {/* Credit Term Selector (Short-Term vs Long-Term) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handleSelectNewTerm('short-term')}
+                className={`py-2.5 px-3 rounded-xl text-left border transition flex items-center justify-between ${
+                  creditTerm === 'short-term'
+                    ? 'bg-sky-500/15 border-sky-500 text-sky-800 dark:text-sky-200'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div>
+                  <div className="text-xs font-bold flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Short-Term (छोटो अवधि)</span>
+                  </div>
+                  <div className="text-[10px] opacity-80">
+                    Daily/weekly udharo • Counts in monthly budget
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectNewTerm('long-term')}
+                className={`py-2.5 px-3 rounded-xl text-left border transition flex items-center justify-between ${
+                  creditTerm === 'long-term'
+                    ? 'bg-violet-500/15 border-violet-500 text-violet-800 dark:text-violet-200'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div>
+                  <div className="text-xs font-bold flex items-center gap-1.5">
+                    <Landmark className="w-3.5 h-3.5 text-violet-500" />
+                    <span>Long-Term (दीर्घकालीन ऋण)</span>
+                  </div>
+                  <div className="text-[10px] opacity-80">
+                    Multi-month/year loan • Kept off monthly spending
+                  </div>
+                </div>
               </button>
             </div>
 
@@ -412,7 +630,10 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                   calendar={calendar}
                   required
                   value={dueDate}
-                  onChange={setDueDate}
+                  onChange={(val) => {
+                    setDueDateManuallySet(true);
+                    setDueDate(val);
+                  }}
                   className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
                 />
               </div>
@@ -437,47 +658,77 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
         )}
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {(
-          [
-            { id: 'all', label: `All Records (${creditLedger.length})` },
-            {
-              id: 'payable',
-              label: `To Pay • Payable (${summary.payableCount})`,
-            },
-            {
-              id: 'receivable',
-              label: `To Receive • Receivable (${summary.receivableCount})`,
-            },
-            { id: 'settled', label: `Settled (${summary.settledCount})` },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
-              activeTab === tab.id
-                ? 'bg-crimson-600 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-100'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Direction + Term Filter Bars */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {(
+            [
+              { id: 'all', label: `All Records (${creditLedger.length})` },
+              {
+                id: 'payable',
+                label: `To Pay • Payable (${summary.payableCount})`,
+              },
+              {
+                id: 'receivable',
+                label: `To Receive • Receivable (${summary.receivableCount})`,
+              },
+              { id: 'settled', label: `Settled (${summary.settledCount})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                activeTab === tab.id
+                  ? 'bg-crimson-600 text-white shadow-sm'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Term Filter Pills */}
+        <div className="inline-flex items-center rounded-xl bg-white dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
+          {(
+            [
+              { id: 'all', label: 'All Terms' },
+              { id: 'short-term', label: '⚡ Short-Term' },
+              { id: 'long-term', label: '🏛️ Long-Term' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTermFilter(t.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                termFilter === t.id
+                  ? t.id === 'long-term'
+                    ? 'bg-violet-600 text-white shadow-sm'
+                    : t.id === 'short-term'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Credit & Debt Cards */}
       {filteredItems.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
           <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-            No credit or debt records in this category.
+            No credit or debt records match this filter.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredItems.map((item) => {
+          {filteredItems.map((item, idx) => {
             const remaining = roundForCurrency(
               Math.max(0, item.totalAmount - item.paidAmount),
               currency
@@ -491,16 +742,19 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
             const isOverdue = !isSettled && daysUntilDue < 0;
             const isDueSoon =
               !isSettled && daysUntilDue >= 0 && daysUntilDue <= 3;
+            const itemTerm: CreditTerm =
+              item.creditTerm === 'long-term' ? 'long-term' : 'short-term';
 
             return (
               <div
                 key={item.id}
-                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between space-y-4"
+                style={{ animationDelay: `${Math.min(idx, 6) * 40}ms` }}
+                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between space-y-4 card-interactive animate-slideUp"
               >
                 <div className="space-y-3">
                   {/* Top Badge Row */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                           item.direction === 'payable'
@@ -511,6 +765,16 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                         {item.direction === 'payable'
                           ? 'To Pay (तिर्नुपर्ने)'
                           : 'To Receive (उठाउनुपर्ने)'}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          itemTerm === 'long-term'
+                            ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30'
+                            : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30'
+                        }`}
+                      >
+                        {itemTerm === 'long-term' ? '🏛️ Long-Term' : '⚡ Short-Term'}
                       </span>
 
                       {isSettled ? (
@@ -536,14 +800,30 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteCreditItem(item.id)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-                      title="Delete credit record & synced dashboard transaction"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onToggleCreditTerm(item.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-violet-500/15 hover:text-violet-600 dark:hover:text-violet-300 transition"
+                        title={`Switch to ${
+                          itemTerm === 'long-term' ? 'Short-Term' : 'Long-Term'
+                        }`}
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>
+                          {itemTerm === 'long-term' ? 'Make Short' : 'Make Long'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCreditItem(item.id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                        title="Delete credit record & synced dashboard transaction"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Party & Description */}
@@ -592,7 +872,11 @@ export const CreditLedgerView: React.FC<CreditLedgerViewProps> = ({
 
                     <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                        className={`h-full rounded-full transition-all duration-700 ease-out ${
+                          itemTerm === 'long-term'
+                            ? 'bg-gradient-to-r from-violet-500 to-emerald-500'
+                            : 'bg-emerald-500'
+                        }`}
                         style={{ width: `${paidPct}%` }}
                       />
                     </div>

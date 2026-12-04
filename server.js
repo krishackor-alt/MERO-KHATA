@@ -150,6 +150,7 @@ Return strictly valid JSON ${
   "date": "YYYY-MM-DD",
   "accountId": string | null,
   "creditDirection": "payable" | "receivable" | null,
+  "creditTerm": "short-term" | "long-term" | null,
   "partyName": string | null,
   "dueDate": "YYYY-MM-DD" | null,
   "matchedCreditId": string | null

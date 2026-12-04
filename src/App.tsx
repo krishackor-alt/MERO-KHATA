@@ -17,6 +17,7 @@ import {
   ActiveView,
   AppSettings,
   CreditItem,
+  CreditTerm,
   CurrencyCode,
   DailyCheckIn,
   FutureCost,
@@ -572,6 +573,8 @@ export const App: React.FC = () => {
               return {
                 ...cr,
                 direction: payload.creditDirection || 'payable',
+                creditTerm:
+                  payload.creditTerm || cr.creditTerm || 'short-term',
                 partyName: payload.partyName || cr.partyName,
                 description: payload.description,
                 totalAmount: newTotal,
@@ -583,9 +586,11 @@ export const App: React.FC = () => {
             });
           } else {
             linkedCreditId = `cr-${Date.now()}`;
+            const term = payload.creditTerm || 'short-term';
             const newCreditItem: CreditItem = {
               id: linkedCreditId,
               direction: payload.creditDirection || 'payable',
+              creditTerm: term,
               partyName: payload.partyName || 'Contact',
               description: payload.description,
               totalAmount: payload.amount,
@@ -593,7 +598,10 @@ export const App: React.FC = () => {
               category: payload.category,
               createdAt: payload.date,
               dueDate:
-                payload.dueDate || toISODate(addDaysMidnight(payload.date, 14)),
+                payload.dueDate ||
+                toISODate(
+                  addDaysMidnight(payload.date, term === 'long-term' ? 180 : 14)
+                ),
               status: 'pending',
               payments: [],
               linkedTransactionId: existingId,
@@ -622,6 +630,10 @@ export const App: React.FC = () => {
                   payload.type === 'credit'
                     ? payload.creditDirection
                     : undefined,
+                creditTerm:
+                  payload.type === 'credit'
+                    ? payload.creditTerm || 'short-term'
+                    : undefined,
                 partyName:
                   payload.type === 'credit' ? payload.partyName : undefined,
                 dueDate: payload.type === 'credit' ? payload.dueDate : undefined,
@@ -648,9 +660,11 @@ export const App: React.FC = () => {
         linkedCreditId = `cr-${Date.now()}-${Math.random()
           .toString(36)
           .slice(2, 6)}`;
+        const term = payload.creditTerm || 'short-term';
         const newCreditItem: CreditItem = {
           id: linkedCreditId,
           direction: payload.creditDirection || 'payable',
+          creditTerm: term,
           partyName: payload.partyName || 'Contact',
           description: payload.description,
           totalAmount: payload.amount,
@@ -658,7 +672,10 @@ export const App: React.FC = () => {
           category: payload.category,
           createdAt: payload.date,
           dueDate:
-            payload.dueDate || toISODate(addDaysMidnight(payload.date, 14)),
+            payload.dueDate ||
+            toISODate(
+              addDaysMidnight(payload.date, term === 'long-term' ? 180 : 14)
+            ),
           status: 'pending',
           payments: [],
           linkedTransactionId: newTxId,
@@ -686,6 +703,10 @@ export const App: React.FC = () => {
         accountId: payload.type !== 'credit' ? payload.accountId : undefined,
         creditDirection:
           payload.type === 'credit' ? payload.creditDirection : undefined,
+        creditTerm:
+          payload.type === 'credit'
+            ? payload.creditTerm || 'short-term'
+            : undefined,
         partyName: payload.type === 'credit' ? payload.partyName : undefined,
         dueDate: payload.type === 'credit' ? payload.dueDate : undefined,
         linkedCreditId,
@@ -912,10 +933,16 @@ export const App: React.FC = () => {
         if (entry.type === 'credit') {
           const creditId = `cr-${suffix}`;
           const dir = entry.creditDirection || 'payable';
+          const term = entry.creditTerm || 'short-term';
           const party = entry.partyName?.trim() || 'Contact';
           const due =
             entry.dueDate ||
-            toISODate(addDaysMidnight(entry.date || todayISO, 14));
+            toISODate(
+              addDaysMidnight(
+                entry.date || todayISO,
+                term === 'long-term' ? 180 : 14
+              )
+            );
 
           const newTx: Transaction = {
             id: txId,
@@ -925,6 +952,7 @@ export const App: React.FC = () => {
             description: entry.description.trim() || `${party} (${dir})`,
             date: entry.date || todayISO,
             creditDirection: dir,
+            creditTerm: term,
             partyName: party,
             dueDate: due,
             linkedCreditId: creditId,
@@ -933,6 +961,7 @@ export const App: React.FC = () => {
           const newCredit: CreditItem = {
             id: creditId,
             direction: dir,
+            creditTerm: term,
             partyName: party,
             description: entry.description.trim() || `${party} (${dir})`,
             totalAmount: roundedAmount,
@@ -994,9 +1023,12 @@ export const App: React.FC = () => {
         .toString(36)
         .slice(2, 6)}`;
 
+      const term = payload.creditTerm || 'short-term';
+
       const newCreditItem: CreditItem = {
         id: newCreditId,
         direction: payload.direction,
+        creditTerm: term,
         partyName: payload.partyName,
         description: payload.description,
         totalAmount: payload.totalAmount,
@@ -1017,6 +1049,7 @@ export const App: React.FC = () => {
         description: payload.description,
         date: payload.createdAt,
         creditDirection: payload.direction,
+        creditTerm: term,
         partyName: payload.partyName,
         dueDate: payload.dueDate,
         linkedCreditId: newCreditId,
@@ -1113,6 +1146,31 @@ export const App: React.FC = () => {
         ...prev,
         transactions: updatedTransactions,
         creditLedger: updatedCreditLedger,
+      };
+    });
+  };
+
+  const handleToggleCreditTerm = (creditId: string) => {
+    setAppState((prev) => {
+      const target = prev.creditLedger.find((cr) => cr.id === creditId);
+      if (!target) return prev;
+      const nextTerm: CreditTerm =
+        target.creditTerm === 'long-term' ? 'short-term' : 'long-term';
+
+      const updatedCreditLedger = prev.creditLedger.map((cr) =>
+        cr.id === creditId ? { ...cr, creditTerm: nextTerm } : cr
+      );
+      const updatedTransactions = prev.transactions.map((tx) =>
+        tx.linkedCreditId === creditId ||
+        (target.linkedTransactionId && tx.id === target.linkedTransactionId)
+          ? { ...tx, creditTerm: nextTerm }
+          : tx
+      );
+
+      return {
+        ...prev,
+        creditLedger: updatedCreditLedger,
+        transactions: updatedTransactions,
       };
     });
   };
@@ -1896,179 +1954,182 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {activeView === 'dashboard' && (
-          <DashboardView
-            settings={settings}
-            cycleWindow={cycleWindow}
-            cycleTransactions={cycleTransactions}
-            allTransactions={transactions}
-            savingsAccounts={savingsAccounts}
-            futureCosts={futureCosts}
-            creditLedger={creditLedger}
-            dailyCheckIns={dailyCheckIns}
-            onCycleOffsetChange={setCycleOffset}
-            onBudgetLimitChange={handleBudgetLimitChange}
-            onOpenAddModal={(mode = 'manual') => {
-              setEditingTx(null);
-              setAddModalMode(mode);
-              setIsAddModalOpen(true);
-            }}
-            onEditTransaction={(tx) => {
-              setEditingTx(tx);
-              setAddModalMode('manual');
-              setIsAddModalOpen(true);
-            }}
-            onDeleteTransaction={handleDeleteTransaction}
-            onQuickShortcutTrigger={handleQuickShortcutTrigger}
-            onUpdateScratchpad={(text) =>
-              handleUpdateSettings({ quickScratchpad: text })
-            }
-            onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
-            onSaveDailyCheckIn={handleSaveDailyCheckIn}
-            onCommitSmartBatch={handleCommitSmartBatch}
-            onUndoLastBatch={handleUndoLastBatch}
-            hasBatchUndo={hasBatchUndo}
-            onExportBackup={handleExportBackup}
-            onOpenSettings={() => navigateTo('settings')}
-            onNavigateToView={navigateTo}
-          />
-        )}
+        <div key={activeView} className="animate-viewEnter">
+          {activeView === 'dashboard' && (
+            <DashboardView
+              settings={settings}
+              cycleWindow={cycleWindow}
+              cycleTransactions={cycleTransactions}
+              allTransactions={transactions}
+              savingsAccounts={savingsAccounts}
+              futureCosts={futureCosts}
+              creditLedger={creditLedger}
+              dailyCheckIns={dailyCheckIns}
+              onCycleOffsetChange={setCycleOffset}
+              onBudgetLimitChange={handleBudgetLimitChange}
+              onOpenAddModal={(mode = 'manual') => {
+                setEditingTx(null);
+                setAddModalMode(mode);
+                setIsAddModalOpen(true);
+              }}
+              onEditTransaction={(tx) => {
+                setEditingTx(tx);
+                setAddModalMode('manual');
+                setIsAddModalOpen(true);
+              }}
+              onDeleteTransaction={handleDeleteTransaction}
+              onQuickShortcutTrigger={handleQuickShortcutTrigger}
+              onUpdateScratchpad={(text) =>
+                handleUpdateSettings({ quickScratchpad: text })
+              }
+              onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
+              onSaveDailyCheckIn={handleSaveDailyCheckIn}
+              onCommitSmartBatch={handleCommitSmartBatch}
+              onUndoLastBatch={handleUndoLastBatch}
+              hasBatchUndo={hasBatchUndo}
+              onExportBackup={handleExportBackup}
+              onOpenSettings={() => navigateTo('settings')}
+              onNavigateToView={navigateTo}
+            />
+          )}
 
-        {activeView === 'savings' && (
-          <SavingsFutureView
-            settings={settings}
-            cycleWindow={cycleWindow}
-            creditLedger={creditLedger}
-            savingsAccounts={savingsAccounts}
-            savingsGoals={savingsGoals}
-            futureCosts={futureCosts}
-            recurringBills={recurringBills}
-            wishlist={wishlist}
-            impulseSavedTotal={impulseSavedTotal}
-            onAddAccount={handleAddAccount}
-            onAdjustAccountBalance={handleAdjustAccountBalance}
-            onDeleteAccount={handleDeleteAccount}
-            onAddGoal={handleAddGoal}
-            onContributeGoal={handleContributeGoal}
-            onDeleteGoal={handleDeleteGoal}
-            onAddFutureCost={handleAddFutureCost}
-            onConvertFutureCostToPaid={handleConvertFutureCostToPaid}
-            onDeleteFutureCost={handleDeleteFutureCost}
-            onAddRecurringBill={handleAddRecurringBill}
-            onPayRecurringBillThisCycle={handlePayRecurringBillThisCycle}
-            onDeleteRecurringBill={handleDeleteRecurringBill}
-            onAddWishlistItem={handleAddWishlistItem}
-            onPromoteWishlistToFutureCost={handlePromoteWishlistToFutureCost}
-            onBuyWishlistItem={handleBuyWishlistItem}
-            onResistWishlistItem={handleResistWishlistItem}
-            onDeleteWishlistItem={handleDeleteWishlistItem}
-          />
-        )}
+          {activeView === 'savings' && (
+            <SavingsFutureView
+              settings={settings}
+              cycleWindow={cycleWindow}
+              creditLedger={creditLedger}
+              savingsAccounts={savingsAccounts}
+              savingsGoals={savingsGoals}
+              futureCosts={futureCosts}
+              recurringBills={recurringBills}
+              wishlist={wishlist}
+              impulseSavedTotal={impulseSavedTotal}
+              onAddAccount={handleAddAccount}
+              onAdjustAccountBalance={handleAdjustAccountBalance}
+              onDeleteAccount={handleDeleteAccount}
+              onAddGoal={handleAddGoal}
+              onContributeGoal={handleContributeGoal}
+              onDeleteGoal={handleDeleteGoal}
+              onAddFutureCost={handleAddFutureCost}
+              onConvertFutureCostToPaid={handleConvertFutureCostToPaid}
+              onDeleteFutureCost={handleDeleteFutureCost}
+              onAddRecurringBill={handleAddRecurringBill}
+              onPayRecurringBillThisCycle={handlePayRecurringBillThisCycle}
+              onDeleteRecurringBill={handleDeleteRecurringBill}
+              onAddWishlistItem={handleAddWishlistItem}
+              onPromoteWishlistToFutureCost={handlePromoteWishlistToFutureCost}
+              onBuyWishlistItem={handleBuyWishlistItem}
+              onResistWishlistItem={handleResistWishlistItem}
+              onDeleteWishlistItem={handleDeleteWishlistItem}
+            />
+          )}
 
-        {activeView === 'notes' && (
-          <NotesJournalView
-            settings={settings}
-            cycleWindow={cycleWindow}
-            allTransactions={transactions}
-            notes={notes}
-            dailyCheckIns={dailyCheckIns}
-            onSaveNote={handleSaveNote}
-            onToggleChecklistItem={handleToggleChecklistItem}
-            onTogglePinNote={handleTogglePinNote}
-            onDeleteNote={handleDeleteNote}
-            onSaveDailyCheckIn={handleSaveDailyCheckIn}
-          />
-        )}
+          {activeView === 'notes' && (
+            <NotesJournalView
+              settings={settings}
+              cycleWindow={cycleWindow}
+              allTransactions={transactions}
+              notes={notes}
+              dailyCheckIns={dailyCheckIns}
+              onSaveNote={handleSaveNote}
+              onToggleChecklistItem={handleToggleChecklistItem}
+              onTogglePinNote={handleTogglePinNote}
+              onDeleteNote={handleDeleteNote}
+              onSaveDailyCheckIn={handleSaveDailyCheckIn}
+            />
+          )}
 
-        {activeView === 'credit' && (
-          <CreditLedgerView
-            settings={settings}
-            creditLedger={creditLedger}
-            onAddCreditItem={handleAddCreditItem}
-            onRecordPayment={handleRecordCreditPayment}
-            onDeleteCreditItem={handleDeleteCreditItem}
-            onNavigateToDashboard={() => navigateTo('dashboard')}
-          />
-        )}
+          {activeView === 'credit' && (
+            <CreditLedgerView
+              settings={settings}
+              creditLedger={creditLedger}
+              onAddCreditItem={handleAddCreditItem}
+              onRecordPayment={handleRecordCreditPayment}
+              onToggleCreditTerm={handleToggleCreditTerm}
+              onDeleteCreditItem={handleDeleteCreditItem}
+              onNavigateToDashboard={() => navigateTo('dashboard')}
+            />
+          )}
 
-        {activeView === 'insights' && (
-          <div className="space-y-5">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setInsightsTab('planner')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-                  insightsTab === 'planner'
-                    ? 'bg-crimson-600 text-white shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <ClipboardList className="w-4 h-4" />
-                <span>Kharcha Planner & Variance</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInsightsTab('tracker')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-                  insightsTab === 'tracker'
-                    ? 'bg-crimson-600 text-white shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <BarChart3 className="w-4 h-4" />
-                <span>Monthly Tracker & CSV Export</span>
-              </button>
+          {activeView === 'insights' && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setInsightsTab('planner')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                    insightsTab === 'planner'
+                      ? 'bg-crimson-600 text-white shadow-sm'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  <span>Kharcha Planner & Variance</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInsightsTab('tracker')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
+                    insightsTab === 'tracker'
+                      ? 'bg-crimson-600 text-white shadow-sm'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Monthly Tracker & CSV Export</span>
+                </button>
+              </div>
+
+              {insightsTab === 'planner' ? (
+                <KharchaPlannerView
+                  settings={settings}
+                  kharchaPlan={kharchaPlan}
+                  cycleWindow={cycleWindow}
+                  cycleTransactions={cycleTransactions}
+                  onUpdatePlan={(updated) =>
+                    setAppState((prev) => ({ ...prev, kharchaPlan: updated }))
+                  }
+                  onSyncBudgetFromPlan={(totalPlanned) =>
+                    handleBudgetLimitChange(totalPlanned)
+                  }
+                />
+              ) : (
+                <MonthlyTrackerView
+                  settings={settings}
+                  cycleWindow={cycleWindow}
+                  cycleTransactions={cycleTransactions}
+                  allTransactions={transactions}
+                  onCycleOffsetChange={setCycleOffset}
+                />
+              )}
             </div>
+          )}
 
-            {insightsTab === 'planner' ? (
-              <KharchaPlannerView
-                settings={settings}
-                kharchaPlan={kharchaPlan}
-                cycleWindow={cycleWindow}
-                cycleTransactions={cycleTransactions}
-                onUpdatePlan={(updated) =>
-                  setAppState((prev) => ({ ...prev, kharchaPlan: updated }))
-                }
-                onSyncBudgetFromPlan={(totalPlanned) =>
-                  handleBudgetLimitChange(totalPlanned)
-                }
-              />
-            ) : (
-              <MonthlyTrackerView
-                settings={settings}
-                cycleWindow={cycleWindow}
-                cycleTransactions={cycleTransactions}
-                allTransactions={transactions}
-                onCycleOffsetChange={setCycleOffset}
-              />
-            )}
-          </div>
-        )}
-
-        {activeView === 'settings' && (
-          <SettingsView
-            settings={settings}
-            savingsAccounts={savingsAccounts}
-            allTransactions={transactions}
-            autoSnapshots={autoSnapshots}
-            storageHealth={storageHealth}
-            onBack={() => setActiveView(previousView)}
-            onUpdateSettings={handleUpdateSettings}
-            onCurrencyChange={handleCurrencyChange}
-            onUpdateExchangeRates={handleUpdateExchangeRates}
-            onExportBackup={handleExportBackup}
-            onCopyBackupJson={handleCopyBackupJson}
-            onRestoreBackup={handleRestoreBackup}
-            onCreateCheckpoint={handleCreateManualCheckpoint}
-            onRestoreSnapshot={handleRestoreSnapshot}
-            onDeleteSnapshot={handleDeleteSnapshot}
-            onDownloadQuarantinedRaw={handleDownloadQuarantinedRaw}
-            onClearQuarantinedRaw={handleClearQuarantinedRaw}
-            onStartFresh={handleStartFresh}
-            onResetDemoData={handleResetDemoData}
-            onRerunOnboarding={handleRerunOnboarding}
-          />
-        )}
+          {activeView === 'settings' && (
+            <SettingsView
+              settings={settings}
+              savingsAccounts={savingsAccounts}
+              allTransactions={transactions}
+              autoSnapshots={autoSnapshots}
+              storageHealth={storageHealth}
+              onBack={() => setActiveView(previousView)}
+              onUpdateSettings={handleUpdateSettings}
+              onCurrencyChange={handleCurrencyChange}
+              onUpdateExchangeRates={handleUpdateExchangeRates}
+              onExportBackup={handleExportBackup}
+              onCopyBackupJson={handleCopyBackupJson}
+              onRestoreBackup={handleRestoreBackup}
+              onCreateCheckpoint={handleCreateManualCheckpoint}
+              onRestoreSnapshot={handleRestoreSnapshot}
+              onDeleteSnapshot={handleDeleteSnapshot}
+              onDownloadQuarantinedRaw={handleDownloadQuarantinedRaw}
+              onClearQuarantinedRaw={handleClearQuarantinedRaw}
+              onStartFresh={handleStartFresh}
+              onResetDemoData={handleResetDemoData}
+              onRerunOnboarding={handleRerunOnboarding}
+            />
+          )}
+        </div>
       </main>
 
       {/* Single Clean Mobile + FAB (hidden in Settings) */}
@@ -2081,7 +2142,7 @@ export const App: React.FC = () => {
               setAddModalMode('manual');
               setIsAddModalOpen(true);
             }}
-            className="w-12 h-12 rounded-full bg-crimson-600 hover:bg-crimson-700 active:scale-95 text-white shadow-lg shadow-crimson-600/40 flex items-center justify-center transition"
+            className="w-12 h-12 rounded-full bg-gradient-to-br from-crimson-500 to-crimson-700 hover:scale-105 active:scale-90 text-white shadow-lg shadow-crimson-600/40 flex items-center justify-center transition-all"
             aria-label="Add Entry"
             title="Add Entry (Manual or Smart Add)"
           >
@@ -2093,7 +2154,7 @@ export const App: React.FC = () => {
       {/* Mobile Bottom Navigation Bar (5 Tabs) */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="sm:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-1.5 py-1.5"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 safe-bottom bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 px-1.5 py-1.5"
       >
         <div className="grid grid-cols-5 gap-1">
           {navItems.map((item) => {
@@ -2103,16 +2164,19 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
-                className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 relative transition ${
+                className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 relative transition-all active:scale-95 ${
                   active
-                    ? 'text-crimson-600 dark:text-crimson-400 font-bold'
-                    : 'text-slate-500 dark:text-slate-400'
+                    ? 'bg-crimson-500/10 text-crimson-600 dark:text-crimson-400 font-bold'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 {item.icon}
                 <span className="text-[10px] leading-tight truncate max-w-full">
                   {item.shortLabel}
                 </span>
+                {active && (
+                  <span className="w-1 h-1 rounded-full bg-crimson-500 animate-popIn" />
+                )}
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span className="absolute top-1 right-2.5 px-1.5 rounded-full text-[9px] font-bold bg-amber-500 text-white">
                     {item.badge}

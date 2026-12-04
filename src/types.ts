@@ -3,6 +3,7 @@ export type CalendarMode = 'AD' | 'BS';
 export type ThemeMode = 'light' | 'dark';
 export type TransactionType = 'expense' | 'income' | 'credit';
 export type CreditDirection = 'payable' | 'receivable';
+export type CreditTerm = 'short-term' | 'long-term';
 export type FilterTab = 'all' | 'expense' | 'income' | 'credit';
 export type ActiveView =
   | 'dashboard'
@@ -150,6 +151,7 @@ export interface Transaction {
   date: string; // YYYY-MM-DD (AD normalized)
   accountId?: string;
   creditDirection?: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName?: string;
   dueDate?: string; // YYYY-MM-DD
   linkedCreditId?: string;
@@ -168,6 +170,7 @@ export interface CreditPaymentRecord {
 export interface CreditItem {
   id: string;
   direction: CreditDirection; // 'payable' (To Pay) | 'receivable' (To Receive)
+  creditTerm?: CreditTerm; // defaults to 'short-term' when omitted
   partyName: string;
   description: string;
   totalAmount: number;
@@ -243,6 +246,7 @@ export interface SmartParseResult {
   date: string;
   accountId?: string;
   creditDirection?: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName?: string;
   dueDate?: string;
   source: 'gemini-api' | 'client-fallback';
@@ -264,6 +268,7 @@ export interface SmartBatchEntry {
   date: string;
   accountId?: string;
   creditDirection?: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName?: string;
   dueDate?: string;
   matchedCreditId?: string;

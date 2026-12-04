@@ -1,5 +1,6 @@
 import {
   CreditDirection,
+  CreditTerm,
   CurrencyCode,
   SmartBatchAction,
   SmartBatchEntry,
@@ -7,7 +8,7 @@ import {
   SmartParseResult,
   TransactionType,
 } from '../types';
-import { addDaysMidnight, toISODate } from './calendar';
+import { addDaysMidnight, diffDaysMidnight, toISODate } from './calendar';
 import { convertCurrency, roundForCurrency } from './currency';
 
 interface RawParsePayload {
@@ -20,6 +21,7 @@ interface RawParsePayload {
   date: string;
   accountId?: string;
   creditDirection?: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName?: string;
   dueDate?: string;
   matchedCreditId?: string;
@@ -308,11 +310,11 @@ export function parseSmartEntryClientFallback(
     detectedCurrency = 'NPR';
   }
 
-  // 2. Extract amount (ignoring numbers part of "in 7 days" or "2026-11-12")
+  // 2. Extract amount (ignoring numbers part of "in 7 days", "for 1 year", or "2026-11-12")
   const textWithoutDates = clean
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
-    .replace(/\bdue\s+in\s+\d+\s+days?\b/gi, ' ')
-    .replace(/\bin\s+\d+\s+days?\b/gi, ' ')
+    .replace(/\bdue\s+in\s+\d+\s+(?:days?|weeks?|months?|years?)\b/gi, ' ')
+    .replace(/\b(?:in|for)\s+\d+\s+(?:days?|weeks?|months?|years?)\b/gi, ' ')
     .replace(/\b\d+\s+days?\s+ago\b/gi, ' ');
 
   let rawAmount = 0;
@@ -425,19 +427,40 @@ export function parseSmartEntryClientFallback(
   }
 
   let dueDate: string | undefined;
-  if (type === 'credit' && action === 'transaction') {
-    const dueInDays = /\b(?:due\s+in|in)\s+(\d+)\s+days?\b/i.exec(clean);
-    const dueInWeeks = /\b(?:due\s+in|in)\s+(\d+)\s+weeks?\b/i.exec(clean);
-    if (dueInDays) {
-      dueDate = toISODate(addDaysMidnight(date, Number(dueInDays[1])));
-    } else if (dueInWeeks) {
-      dueDate = toISODate(addDaysMidnight(date, Number(dueInWeeks[1]) * 7));
-    } else if (/\bnext week\b/i.test(clean)) {
-      dueDate = toISODate(addDaysMidnight(date, 7));
-    } else if (/\bnext month\b/i.test(clean)) {
-      dueDate = toISODate(addDaysMidnight(date, 30));
-    } else {
-      dueDate = toISODate(addDaysMidnight(date, 14));
+  let creditTerm: CreditTerm | undefined;
+  if (type === 'credit') {
+    const dueInDays = /\b(?:due\s+in|in|for)\s+(\d+)\s+days?\b/i.exec(clean);
+    const dueInWeeks = /\b(?:due\s+in|in|for)\s+(\d+)\s+weeks?\b/i.exec(clean);
+    const dueInMonths = /\b(?:due\s+in|in|for)\s+(\d+)\s+months?\b/i.exec(clean);
+    const dueInYears = /\b(?:due\s+in|in|for)\s+(\d+)\s+years?\b/i.exec(clean);
+    const hasLongTermKeywords =
+      /\b(long[- ]?term|loan|emi|installment|mortgage|rin|ऋण|years?)\b/i.test(
+        clean
+      ) ||
+      Boolean(dueInYears) ||
+      (dueInMonths !== null && Number(dueInMonths[1]) >= 2) ||
+      (dueInDays !== null && Number(dueInDays[1]) >= 60);
+
+    creditTerm = hasLongTermKeywords ? 'long-term' : 'short-term';
+
+    if (action === 'transaction') {
+      if (dueInDays) {
+        dueDate = toISODate(addDaysMidnight(date, Number(dueInDays[1])));
+      } else if (dueInWeeks) {
+        dueDate = toISODate(addDaysMidnight(date, Number(dueInWeeks[1]) * 7));
+      } else if (dueInMonths) {
+        dueDate = toISODate(addDaysMidnight(date, Number(dueInMonths[1]) * 30));
+      } else if (dueInYears) {
+        dueDate = toISODate(addDaysMidnight(date, Number(dueInYears[1]) * 365));
+      } else if (/\bnext week\b/i.test(clean)) {
+        dueDate = toISODate(addDaysMidnight(date, 7));
+      } else if (/\bnext month\b/i.test(clean)) {
+        dueDate = toISODate(addDaysMidnight(date, 30));
+      } else if (creditTerm === 'long-term') {
+        dueDate = toISODate(addDaysMidnight(date, 180));
+      } else {
+        dueDate = toISODate(addDaysMidnight(date, 14));
+      }
     }
   }
 
@@ -492,6 +515,7 @@ export function parseSmartEntryClientFallback(
     date,
     accountId,
     creditDirection,
+    creditTerm,
     partyName,
     dueDate,
     matchedCreditId,
@@ -615,6 +639,7 @@ PARSING RULES:
 3. Debt/Credit vs Repayment:
    - Borrowed / udharo / "bata liye" -> action: "transaction", type: "credit", creditDirection: "payable", partyName: lender name, category: "Udharo / Credit".
    - Lent / gave money to person / "lai diye" -> action: "transaction", type: "credit", creditDirection: "receivable", partyName: receiver name, category: "Udharo / Credit".
+   - Credit term ("creditTerm"): Set "long-term" ONLY for multi-month/yearly loans, EMIs, mortgages, or phrases mentioning "long-term" / "loan" / ">= 60 days"; otherwise set "short-term" for daily/weekly udharo.
    - Paid back / returned / repaid / settled -> if party matches an open credit above, set action: "credit-settlement", type: "credit", matchedCreditId: matching credit id, partyName: matching partyName.
 4. Wallet match: If the clause mentions a wallet/account (like eSewa, Cash, Nabil, Kakao, Bank) matching one above, set "accountId" to its exact id; otherwise omit it.
 
@@ -631,6 +656,7 @@ Return strictly valid JSON:
       "date": "YYYY-MM-DD",
       "accountId": string | null,
       "creditDirection": "payable" | "receivable" | null,
+      "creditTerm": "short-term" | "long-term" | null,
       "partyName": string | null,
       "dueDate": "YYYY-MM-DD" | null,
       "matchedCreditId": string | null
@@ -677,6 +703,26 @@ function normalizeParsedPayload(
       ? context?.openCredits?.find((c) => c.id === p.matchedCreditId)
       : undefined;
 
+  const parsedDate =
+    typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date)
+      ? p.date
+      : todayISO;
+  const parsedDueDate =
+    typeof p.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate)
+      ? p.dueDate
+      : undefined;
+
+  let creditTerm: CreditTerm | undefined;
+  if (type === 'credit') {
+    if (p.creditTerm === 'long-term' || p.creditTerm === 'short-term') {
+      creditTerm = p.creditTerm;
+    } else if (parsedDueDate && diffDaysMidnight(parsedDate, parsedDueDate) >= 60) {
+      creditTerm = 'long-term';
+    } else {
+      creditTerm = 'short-term';
+    }
+  }
+
   return {
     action: matchedCredit ? 'credit-settlement' : 'transaction',
     type,
@@ -692,23 +738,18 @@ function normalizeParsedPayload(
       typeof p.description === 'string' && p.description.trim()
         ? p.description.trim()
         : input.trim(),
-    date:
-      typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date)
-        ? p.date
-        : todayISO,
+    date: parsedDate,
     accountId: validAccountId,
     creditDirection:
       matchedCredit?.direction ||
       (p.creditDirection === 'receivable' ? 'receivable' : 'payable'),
+    creditTerm,
     partyName:
       matchedCredit?.partyName ||
       (typeof p.partyName === 'string' && p.partyName.trim()
         ? p.partyName.trim()
         : undefined),
-    dueDate:
-      typeof p.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate)
-        ? p.dueDate
-        : undefined,
+    dueDate: parsedDueDate,
     matchedCreditId: matchedCredit?.id,
   };
 }
@@ -729,6 +770,11 @@ function finalizeBatchEntry(
       )
     : roundForCurrency(raw.rawAmount, activeCurrency);
 
+  const creditTerm: CreditTerm | undefined =
+    raw.type === 'credit' ? raw.creditTerm || 'short-term' : undefined;
+
+  const defaultDueDays = creditTerm === 'long-term' ? 180 : 14;
+
   return {
     id: `sb-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     action: raw.action,
@@ -743,10 +789,11 @@ function finalizeBatchEntry(
     accountId: raw.accountId,
     creditDirection:
       raw.type === 'credit' ? raw.creditDirection || 'payable' : undefined,
+    creditTerm,
     partyName: raw.type === 'credit' ? raw.partyName : undefined,
     dueDate:
       raw.type === 'credit' && raw.action === 'transaction'
-        ? raw.dueDate || toISODate(addDaysMidnight(raw.date, 14))
+        ? raw.dueDate || toISODate(addDaysMidnight(raw.date, defaultDueDays))
         : undefined,
     matchedCreditId: raw.matchedCreditId,
     selected: true,

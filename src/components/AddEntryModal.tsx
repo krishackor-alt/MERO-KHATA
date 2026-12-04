@@ -9,6 +9,7 @@ import {
   AppSettings,
   CreditDirection,
   CreditItem,
+  CreditTerm,
   SavingsAccount,
   SmartBatchEntry,
   Transaction,
@@ -35,6 +36,7 @@ export interface NewTransactionPayload {
   date: string;
   accountId?: string;
   creditDirection?: CreditDirection;
+  creditTerm?: CreditTerm;
   partyName?: string;
   dueDate?: string;
 }
@@ -79,15 +81,18 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   const [accountId, setAccountId] = useState('');
   const [creditDirection, setCreditDirection] =
     useState<CreditDirection>('payable');
+  const [creditTerm, setCreditTerm] = useState<CreditTerm>('short-term');
   const [partyName, setPartyName] = useState('');
   const [dueDate, setDueDate] = useState(
     toISODate(addDaysMidnight(toISODate(), 14))
   );
+  const [dueDateEdited, setDueDateEdited] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setFormError(null);
+    setDueDateEdited(false);
 
     if (editingTransaction) {
       setMode('manual');
@@ -98,6 +103,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setDate(editingTransaction.date);
       setAccountId(editingTransaction.accountId || '');
       setCreditDirection(editingTransaction.creditDirection || 'payable');
+      setCreditTerm(editingTransaction.creditTerm || 'short-term');
       setPartyName(editingTransaction.partyName || '');
       setDueDate(
         editingTransaction.dueDate ||
@@ -112,6 +118,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setDate(toISODate());
       setAccountId('');
       setCreditDirection('payable');
+      setCreditTerm('short-term');
       setPartyName('');
       setDueDate(toISODate(addDaysMidnight(toISODate(), 14)));
     }
@@ -165,6 +172,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
         date,
         accountId: type !== 'credit' && accountId ? accountId : undefined,
         creditDirection: type === 'credit' ? creditDirection : undefined,
+        creditTerm: type === 'credit' ? creditTerm : undefined,
         partyName: type === 'credit' ? partyName.trim() : undefined,
         dueDate: type === 'credit' ? dueDate : undefined,
       },
@@ -450,6 +458,42 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                     </button>
                   </div>
 
+                  {/* Credit Term Toggle (Short-Term vs Long-Term) */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreditTerm('short-term');
+                        if (!editingTransaction && !dueDateEdited) {
+                          setDueDate(toISODate(addDaysMidnight(date, 14)));
+                        }
+                      }}
+                      className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition ${
+                        creditTerm === 'short-term'
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      ⚡ Short-Term (छोटो अवधि)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreditTerm('long-term');
+                        if (!editingTransaction && !dueDateEdited) {
+                          setDueDate(toISODate(addDaysMidnight(date, 180)));
+                        }
+                      }}
+                      className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition ${
+                        creditTerm === 'long-term'
+                          ? 'bg-violet-600 text-white border-violet-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      🏛️ Long-Term Loan (दीर्घकालीन)
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200 mb-1">
@@ -472,7 +516,10 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                         calendar={calendar}
                         required
                         value={dueDate}
-                        onChange={setDueDate}
+                        onChange={(val) => {
+                          setDueDateEdited(true);
+                          setDueDate(val);
+                        }}
                         className="w-full px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-slate-900 border border-amber-400/50 text-slate-900 dark:text-white"
                       />
                     </div>
