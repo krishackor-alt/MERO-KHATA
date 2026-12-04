@@ -19,7 +19,11 @@ import {
   CurrencyCode,
   ThemeMode,
 } from '../types';
-import { ACCENT_THEMES, CURRENCIES } from '../utils/currency';
+import {
+  ACCENT_THEMES,
+  CURRENCIES,
+  CURRENCY_PRESETS,
+} from '../utils/currency';
 import {
   formatCycleRangeLabel,
   getSalaryCycleWindow,
@@ -44,12 +48,6 @@ interface OnboardingSetupProps {
   onComplete: (result: OnboardingResult) => void;
   onSkip: () => void;
 }
-
-const SUGGESTED_BUDGET_BY_CURRENCY: Record<CurrencyCode, number> = {
-  NPR: 55000,
-  KRW: 550000,
-  GBP: 450,
-};
 
 export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   initialSettings,
@@ -82,7 +80,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   const [monthlyBudgetLimit, setMonthlyBudgetLimit] = useState<string>(
     String(
       initialSettings.monthlyBudgetLimit ||
-        SUGGESTED_BUDGET_BY_CURRENCY[initialSettings.currency]
+        CURRENCY_PRESETS[initialSettings.currency].suggestedMonthlyBudget
     )
   );
   const [budgetEdited, setBudgetEdited] = useState(false);
@@ -101,7 +99,9 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   const handleCurrencySelect = (nextCurrency: CurrencyCode) => {
     setCurrency(nextCurrency);
     if (!budgetEdited) {
-      setMonthlyBudgetLimit(String(SUGGESTED_BUDGET_BY_CURRENCY[nextCurrency]));
+      setMonthlyBudgetLimit(
+        String(CURRENCY_PRESETS[nextCurrency].suggestedMonthlyBudget)
+      );
     }
   };
 
@@ -123,7 +123,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
       monthlyBudgetLimit:
         Number.isFinite(parsedBudget) && parsedBudget >= 0
           ? parsedBudget
-          : SUGGESTED_BUDGET_BY_CURRENCY[currency],
+          : CURRENCY_PRESETS[currency].suggestedMonthlyBudget,
       startWithDemo,
     });
   };
@@ -440,7 +440,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   role="group"
                   aria-label="Primary Currency"
                 >
-                  {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
+                  {(['NPR', 'KRW'] as CurrencyCode[]).map((code) => {
                     const meta = CURRENCIES[code];
                     const selected = currency === code;
                     return (

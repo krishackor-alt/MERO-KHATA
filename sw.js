@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mero-khata-cache-v5';
+const CACHE_NAME = 'mero-khata-cache-v6';
 const PRECACHE_ASSETS = [
   './',
   './index.html',

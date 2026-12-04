@@ -1,33 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import {
-  CheckCircle2,
-  Cpu,
   HandCoins,
   Link2,
   Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
   AppSettings,
   CreditDirection,
+  CreditItem,
   SavingsAccount,
-  SmartParseResult,
+  SmartBatchEntry,
   Transaction,
   TransactionType,
 } from '../types';
 import { addDaysMidnight, formatCalendarDate, toISODate } from '../utils/calendar';
 import {
   CURRENCIES,
+  CURRENCY_PRESETS,
   formatCurrency,
   getAllCategories,
   getExpenseCategories,
   getIncomeCategories,
   roundForCurrency,
 } from '../utils/currency';
-import { parseSmartEntry } from '../utils/smartParser';
-import { getDeviceGeminiKey } from '../utils/security';
 import { CalendarDateInput } from './CalendarDateInput';
+import { SmartQuickLogBar } from './SmartQuickLogBar';
 
 export interface NewTransactionPayload {
   type: TransactionType;
@@ -47,17 +45,11 @@ interface AddEntryModalProps {
   editingTransaction: Transaction | null;
   settings: AppSettings;
   savingsAccounts: SavingsAccount[];
+  creditLedger: CreditItem[];
   onClose: () => void;
   onSave: (payload: NewTransactionPayload, existingId?: string) => void;
+  onCommitSmartBatch: (entries: SmartBatchEntry[]) => number;
 }
-
-const SMART_EXAMPLES = [
-  'Spent 1200 NPR on groceries at Bhatbhateni yesterday',
-  'Paid ₩18,000 for Korean BBQ dinner with friends',
-  'Borrowed 4500 from Ramesh Kirana on udharo due in 7 days',
-  'Lent £40 to Sita on credit due in 10 days',
-  'Received freelance salary 65000 today',
-];
 
 export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   isOpen,
@@ -65,11 +57,14 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   editingTransaction,
   settings,
   savingsAccounts,
+  creditLedger,
   onClose,
   onSave,
+  onCommitSmartBatch,
 }) => {
-  const { currency, calendar, exchangeRatesToNPR, customCategories, privacyMode } = settings;
+  const { currency, calendar, customCategories, privacyMode } = settings;
   const currencyMeta = CURRENCIES[currency];
+  const currencyPreset = CURRENCY_PRESETS[currency];
 
   const expenseCategories = getExpenseCategories(customCategories);
   const incomeCategories = getIncomeCategories(customCategories);
@@ -88,17 +83,11 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   const [dueDate, setDueDate] = useState(
     toISODate(addDaysMidnight(toISODate(), 14))
   );
-
-  // Smart Add states
-  const [smartPrompt, setSmartPrompt] = useState('');
-  const [isParsing, setIsParsing] = useState(false);
-  const [smartResult, setSmartResult] = useState<SmartParseResult | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setFormError(null);
-    setSmartResult(null);
 
     if (editingTransaction) {
       setMode('manual');
@@ -125,7 +114,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setCreditDirection('payable');
       setPartyName('');
       setDueDate(toISODate(addDaysMidnight(toISODate(), 14)));
-      setSmartPrompt('');
     }
   }, [isOpen, initialMode, editingTransaction]);
 
@@ -150,71 +138,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     } else if (newType === 'credit') {
       setCategory('Udharo / Credit');
     }
-  };
-
-  const handleRunSmartParse = async (textToParse?: string) => {
-    const query = (textToParse ?? smartPrompt).trim();
-    if (!query) {
-      setFormError('Please enter a natural-language sentence to parse.');
-      return;
-    }
-    setFormError(null);
-    setIsParsing(true);
-    try {
-      const result = await parseSmartEntry(
-        query,
-        currency,
-        exchangeRatesToNPR,
-        toISODate(),
-        {
-          deviceApiKey: getDeviceGeminiKey(),
-          customCategories: customCategories.map((c) => c.name),
-        }
-      );
-      setSmartResult(result);
-    } finally {
-      setIsParsing(false);
-    }
-  };
-
-  const applySmartResultToForm = (res: SmartParseResult) => {
-    setType(res.type);
-    // Uses res.convertedAmount directly (already in active global currency, never double-converted)
-    setAmount(res.convertedAmount > 0 ? String(res.convertedAmount) : '');
-    setCategory(res.category);
-    setDescription(res.description);
-    setDate(res.date);
-    if (res.type === 'credit') {
-      setCreditDirection(res.creditDirection || 'payable');
-      setPartyName(res.partyName || '');
-      setDueDate(res.dueDate || toISODate(addDaysMidnight(res.date, 14)));
-    }
-    setMode('manual');
-  };
-
-  const handleDirectSmartSave = (res: SmartParseResult) => {
-    if (!res.convertedAmount || res.convertedAmount <= 0) {
-      applySmartResultToForm(res);
-      setFormError('Please specify a valid amount greater than 0.');
-      return;
-    }
-    onSave({
-      type: res.type,
-      amount: roundForCurrency(res.convertedAmount, currency),
-      category: res.category,
-      description: res.description,
-      date: res.date,
-      creditDirection: res.type === 'credit' ? res.creditDirection || 'payable' : undefined,
-      partyName:
-        res.type === 'credit'
-          ? res.partyName || 'Contact'
-          : undefined,
-      dueDate:
-        res.type === 'credit'
-          ? res.dueDate || toISODate(addDaysMidnight(res.date, 14))
-          : undefined,
-    });
-    onClose();
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -332,193 +255,16 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           )}
 
           {mode === 'smart' ? (
-            <div className="space-y-4">
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-                <div className="font-bold flex items-center justify-between gap-2 flex-wrap">
-                  <span className="flex items-center gap-1.5">
-                    <Wand2 className="w-4 h-4 text-amber-500" />
-                    <span>Natural-Language Smart Add</span>
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                      getDeviceGeminiKey()
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {getDeviceGeminiKey()
-                      ? 'Device Gemini AI Active'
-                      : 'Offline Parser (Add Key in Settings)'}
-                  </span>
-                </div>
-                <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
-                  Type a phrase in plain English or Nepali terms. Uses Gemini AI when configured on this device or via{' '}
-                  <code className="px-1 py-0.5 rounded bg-amber-500/20">
-                    /api/gemini/parse
-                  </code>
-                  , and falls back to the built-in offline parser automatically — without double-converting currencies.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Describe your transaction:
-                </label>
-                <textarea
-                  rows={3}
-                  value={smartPrompt}
-                  onChange={(e) => setSmartPrompt(e.target.value)}
-                  placeholder="e.g. Spent 1200 NPR on groceries at Bhatbhateni yesterday..."
-                  className="w-full rounded-xl p-3 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              {/* Quick Example Chips */}
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  Try an example (click to parse):
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {SMART_EXAMPLES.map((example) => (
-                    <button
-                      key={example}
-                      type="button"
-                      onClick={() => {
-                        setSmartPrompt(example);
-                        handleRunSmartParse(example);
-                      }}
-                      className="text-left text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-amber-500/15 text-slate-600 dark:text-slate-300 hover:text-amber-700 dark:hover:text-amber-300 border border-slate-200 dark:border-slate-700 transition"
-                    >
-                      “{example}”
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={isParsing}
-                onClick={() => handleRunSmartParse()}
-                className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white shadow-md shadow-amber-500/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {isParsing
-                    ? 'Parsing entry...'
-                    : 'Parse with Smart Add (पार्स गर्नुहोस्)'}
-                </span>
-              </button>
-
-              {/* Smart Parse Result Preview */}
-              {smartResult && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Parsed Entry Preview</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                      <Cpu className="w-3 h-3" />
-                      {smartResult.source === 'gemini-api'
-                        ? 'Gemini API Backend'
-                        : 'Built-in Client Parser'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">
-                        Type & Category
-                      </span>
-                      <span className="font-bold uppercase text-slate-800 dark:text-white">
-                        {smartResult.type}
-                      </span>{' '}
-                      •{' '}
-                      <span className="font-medium text-crimson-600 dark:text-rose-400">
-                        {smartResult.category}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">
-                        Amount ({currency})
-                      </span>
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        {formatCurrency(smartResult.convertedAmount, currency, { privacyMode })}
-                      </span>
-                      {smartResult.wasConverted ? (
-                        <span className="block text-[10px] text-amber-600 dark:text-amber-400">
-                          Converted once from{' '}
-                          {formatCurrency(
-                            smartResult.rawAmount,
-                            smartResult.detectedCurrency,
-                            { privacyMode }
-                          )}
-                        </span>
-                      ) : (
-                        <span className="block text-[10px] text-emerald-600 dark:text-emerald-400">
-                          Native {currency} (No double conversion)
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">
-                        Description
-                      </span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {smartResult.description}
-                      </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">
-                        Date ({calendar})
-                      </span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {formatCalendarDate(smartResult.date, calendar)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {smartResult.type === 'credit' && (
-                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <strong>
-                          {smartResult.creditDirection === 'receivable'
-                            ? 'To Receive (Receivable)'
-                            : 'To Pay (Payable)'}
-                        </strong>{' '}
-                        • Party: <strong>{smartResult.partyName}</strong>
-                      </span>
-                      {smartResult.dueDate && (
-                        <span>
-                          Due:{' '}
-                          {formatCalendarDate(smartResult.dueDate, calendar)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleDirectSmartSave(smartResult)}
-                      className="flex-1 py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition"
-                    >
-                      Save Entry Now
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applySmartResultToForm(smartResult)}
-                      className="py-2 px-3 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300 transition"
-                    >
-                      Edit in Form
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <SmartQuickLogBar
+              compact
+              settings={settings}
+              savingsAccounts={savingsAccounts}
+              creditLedger={creditLedger}
+              onCommitBatch={onCommitSmartBatch}
+              onAfterSave={() => {
+                setTimeout(onClose, 650);
+              }}
+            />
           ) : (
             /* Manual Entry Form */
             <form onSubmit={handleManualSubmit} className="space-y-4">
@@ -593,6 +339,23 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                 </div>
               </div>
 
+              {/* Currency-Aware Quick-Amount Chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+                  Quick ({currency}):
+                </span>
+                {currencyPreset.quickAmounts.map((qa) => (
+                  <button
+                    key={qa}
+                    type="button"
+                    onClick={() => setAmount(String(qa))}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-crimson-400 hover:text-crimson-600 dark:hover:text-crimson-400 active:scale-95 whitespace-nowrap transition"
+                  >
+                    {formatCurrency(qa, currency)}
+                  </button>
+                ))}
+              </div>
+
               {/* Category & Description */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -621,7 +384,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                     required
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="e.g., Bhatbhateni Groceries, Flat Rent..."
+                    placeholder={currencyPreset.manualDescriptionPlaceholder}
                     className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-crimson-500"
                   />
                 </div>

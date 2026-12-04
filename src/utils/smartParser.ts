@@ -1,6 +1,9 @@
 import {
   CreditDirection,
   CurrencyCode,
+  SmartBatchAction,
+  SmartBatchEntry,
+  SmartBatchParseResult,
   SmartParseResult,
   TransactionType,
 } from '../types';
@@ -8,18 +11,58 @@ import { addDaysMidnight, toISODate } from './calendar';
 import { convertCurrency, roundForCurrency } from './currency';
 
 interface RawParsePayload {
+  action: SmartBatchAction;
   type: TransactionType;
   rawAmount: number;
   detectedCurrency: CurrencyCode;
   category: string;
   description: string;
   date: string;
+  accountId?: string;
   creditDirection?: CreditDirection;
   partyName?: string;
   dueDate?: string;
+  matchedCreditId?: string;
+}
+
+export interface SmartParserContextOptions {
+  deviceApiKey?: string;
+  customCategories?: string[];
+  savingsAccounts?: Array<{ id: string; name: string }>;
+  openCredits?: Array<{
+    id: string;
+    partyName: string;
+    direction: CreditDirection;
+    remaining: number;
+  }>;
 }
 
 const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
+  {
+    category: 'Transport',
+    keywords: [
+      'metro',
+      'subway',
+      '지하철',
+      'bus',
+      '버스',
+      'taxi',
+      'pathao',
+      'indrive',
+      'uber',
+      'sajha',
+      'tmoney',
+      't-money',
+      'train',
+      'fuel',
+      'petrol',
+      'scooter',
+      'bike',
+      'flight',
+      'ticket',
+      'transport',
+    ],
+  },
   {
     category: 'Food & Dining',
     keywords: [
@@ -29,6 +72,8 @@ const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
       'breakfast',
       'coffee',
       'tea',
+      'chiya',
+      'चिया',
       'cafe',
       'restaurant',
       'momo',
@@ -39,7 +84,10 @@ const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
       'pizza',
       'burger',
       'kimchi',
+      'kimbap',
+      '김밥',
       'bbq',
+      'meal',
     ],
   },
   {
@@ -58,6 +106,12 @@ const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
       'kirana',
       'meat',
       'eggs',
+      'cu',
+      'gs25',
+      '7-eleven',
+      'emart',
+      'convenience',
+      'convenience store',
     ],
   },
   {
@@ -76,27 +130,6 @@ const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
       'mobile bill',
       'ntc',
       'ncell',
-    ],
-  },
-  {
-    category: 'Transport',
-    keywords: [
-      'bus',
-      'taxi',
-      'pathao',
-      'indrive',
-      'uber',
-      'train',
-      'subway',
-      'metro',
-      'tube',
-      'fuel',
-      'petrol',
-      'scooter',
-      'bike',
-      'flight',
-      'ticket',
-      'transport',
     ],
   },
   {
@@ -201,24 +234,75 @@ const CATEGORY_KEYWORDS: Array<{ category: string; keywords: string[] }> = [
   },
 ];
 
+function matchesKeyword(lower: string, kw: string): boolean {
+  if (/^[a-z0-9-]+$/i.test(kw)) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(lower);
+  }
+  return lower.includes(kw);
+}
+
+function matchWalletId(
+  clause: string,
+  savingsAccounts: Array<{ id: string; name: string }> = []
+): string | undefined {
+  if (!savingsAccounts.length) return undefined;
+  const lower = clause.toLowerCase();
+  const sorted = [...savingsAccounts].sort(
+    (a, b) => b.name.length - a.name.length
+  );
+  for (const acc of sorted) {
+    const cleanName = acc.name.trim().toLowerCase();
+    if (!cleanName) continue;
+    if (lower.includes(cleanName)) {
+      return acc.id;
+    }
+    const firstWord = cleanName.split(/\s+/)[0];
+    if (firstWord && firstWord.length >= 3 && matchesKeyword(lower, firstWord)) {
+      return acc.id;
+    }
+  }
+  return undefined;
+}
+
+function matchOpenCredit(
+  clause: string,
+  openCredits: NonNullable<SmartParserContextOptions['openCredits']> = []
+) {
+  if (!openCredits.length) return undefined;
+  const lower = clause.toLowerCase();
+  const sorted = [...openCredits].sort(
+    (a, b) => b.partyName.length - a.partyName.length
+  );
+  for (const cr of sorted) {
+    const name = cr.partyName.trim().toLowerCase();
+    if (!name) continue;
+    if (lower.includes(name)) return cr;
+    const firstWord = name.split(/\s+/)[0];
+    if (firstWord && firstWord.length >= 3 && matchesKeyword(lower, firstWord)) {
+      return cr;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Deterministic client-side natural-language parser.
+ * Deterministic client-side natural-language parser for a single clause.
  * Extracts rawAmount and detectedCurrency WITHOUT performing any currency conversion itself,
  * so the caller can perform a single conversion when needed.
  */
 export function parseSmartEntryClientFallback(
   input: string,
   activeCurrency: CurrencyCode,
-  todayISO: string = toISODate()
+  todayISO: string = toISODate(),
+  context?: Pick<SmartParserContextOptions, 'savingsAccounts' | 'openCredits'>
 ): RawParsePayload {
   const clean = input.trim();
   const lower = clean.toLowerCase();
 
-  // 1. Detect explicit currency in input text
+  // 1. Detect explicit currency in input text (NPR & KRW only)
   let detectedCurrency: CurrencyCode = activeCurrency;
-  if (/(?:£|\bgbp\b|\bpounds?\b|\bquid\b)/i.test(clean)) {
-    detectedCurrency = 'GBP';
-  } else if (/(?:₩|\bkrw\b|\bwon\b|원)/i.test(clean)) {
+  if (/(?:₩|\bkrw\b|\bwon\b|원)/i.test(clean)) {
     detectedCurrency = 'KRW';
   } else if (/(?:रु|रू|\bnpr\b|\brs\.?\b|\brupees?\b|\bpaisa\b)/i.test(clean)) {
     detectedCurrency = 'NPR';
@@ -233,7 +317,7 @@ export function parseSmartEntryClientFallback(
 
   let rawAmount = 0;
   const amountRegex =
-    /(?:रु|रू|rs\.?|npr|krw|gbp|£|₩)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(k|lakh|lakhs|m|만)?\b/gi;
+    /(?:रु|रू|rs\.?|npr|krw|₩)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(k|lakh|lakhs|m|만)?(?:\b|(?=[^a-zA-Z0-9]|$))/gi;
   let match: RegExpExecArray | null;
 
   while ((match = amountRegex.exec(textWithoutDates)) !== null) {
@@ -252,16 +336,26 @@ export function parseSmartEntryClientFallback(
     break;
   }
 
-  // 3. Detect transaction type & credit direction
+  // 3. Detect settlement / transaction type & credit direction
+  let action: SmartBatchAction = 'transaction';
   let type: TransactionType = 'expense';
   let creditDirection: CreditDirection | undefined;
+  let matchedCreditId: string | undefined;
+
+  const isSettlementPhrase =
+    /\b(paid\s+back|pay\s+back|repaid|repay|returned|return|settled|settle|tiryo|tire|firta|phirta)\b/i.test(
+      clean
+    );
+  const matchedOpenCredit = isSettlementPhrase
+    ? matchOpenCredit(clean, context?.openCredits || [])
+    : undefined;
 
   const isCreditPayable =
-    /\b(udharo|उधारो|borrowed|borrow|owe|owed|on credit|credit from|payable|to pay|baaki|बाँकी)\b/i.test(
+    /\b(udharo|उधारो|borrowed|borrow|owe|owed|on credit|credit from|payable|to pay|baaki|बाँकी|bata\b.*\bliye)\b/i.test(
       clean
     );
   const isCreditReceivable =
-    /\b(lent|lend|gave on credit|receivable|to receive|due from|owes me|सापटी दिएँ)\b/i.test(
+    /\b(lent|lend|gave\s+(?:[\w.,]+\s+)?to\b|gave\s+on\s+credit|receivable|to receive|due from|owes me|सापटी दिएँ|lai\b.*\bdiye)\b/i.test(
       clean
     );
   const isIncome =
@@ -269,7 +363,12 @@ export function parseSmartEntryClientFallback(
       clean
     );
 
-  if (isCreditReceivable) {
+  if (matchedOpenCredit) {
+    action = 'credit-settlement';
+    type = 'credit';
+    creditDirection = matchedOpenCredit.direction;
+    matchedCreditId = matchedOpenCredit.id;
+  } else if (isCreditReceivable) {
     type = 'credit';
     creditDirection = 'receivable';
   } else if (isCreditPayable) {
@@ -281,29 +380,39 @@ export function parseSmartEntryClientFallback(
     type = 'expense';
   }
 
-  // 4. Extract party name for credit transactions
-  let partyName: string | undefined;
-  if (type === 'credit') {
-    const partyMatch =
-      /\b(?:from|to|with|at)\s+([A-Z][a-zA-Z0-9]*(?:\s+[A-Z][a-zA-Z0-9]*)?)/i.exec(clean);
-    if (partyMatch && partyMatch[1]) {
-      const candidate = partyMatch[1]
-        .replace(/\b(on|due|yesterday|today|tomorrow|for|udharo|credit)\b.*$/i, '')
+  // 4. Extract party name for credit / settlement transactions
+  let partyName: string | undefined = matchedOpenCredit?.partyName;
+  if (type === 'credit' && !partyName) {
+    const romanNepaliMatch = /\b([A-Z][a-zA-Z0-9]*)\s+(?:bata|lai)\b/i.exec(clean);
+    const englishPartyMatch =
+      /\b(?:from|to|with|at)\s+([A-Za-z][a-zA-Z0-9]*(?:\s+[A-Za-z][a-zA-Z0-9]*)?)/i.exec(
+        clean
+      );
+    const rawCandidate = romanNepaliMatch?.[1] || englishPartyMatch?.[1];
+    if (rawCandidate) {
+      const candidate = rawCandidate
+        .replace(
+          /\b(on|due|yesterday|today|tomorrow|for|udharo|credit|from|by)\b.*$/i,
+          ''
+        )
         .trim();
       if (candidate) {
         partyName = candidate.charAt(0).toUpperCase() + candidate.slice(1);
       }
     }
     if (!partyName) {
-      partyName = creditDirection === 'receivable' ? 'Friend / Contact' : 'Local Shop / Contact';
+      partyName =
+        creditDirection === 'receivable'
+          ? 'Friend / Contact'
+          : 'Local Shop / Contact';
     }
   }
 
   // 5. Detect transaction date & due date
   let date = todayISO;
-  if (/\byesterday\b|\bहिजो\b/i.test(clean)) {
+  if (/\byesterday\b|\bहिजो\b|\bhijo\b/i.test(clean)) {
     date = toISODate(addDaysMidnight(todayISO, -1));
-  } else if (/\bday before yesterday\b|\bअस्ति\b/i.test(clean)) {
+  } else if (/\bday before yesterday\b|\bअस्ति\b|\basti\b/i.test(clean)) {
     date = toISODate(addDaysMidnight(todayISO, -2));
   } else {
     const agoMatch = /\b(\d+)\s+days?\s+ago\b/i.exec(clean);
@@ -316,7 +425,7 @@ export function parseSmartEntryClientFallback(
   }
 
   let dueDate: string | undefined;
-  if (type === 'credit') {
+  if (type === 'credit' && action === 'transaction') {
     const dueInDays = /\b(?:due\s+in|in)\s+(\d+)\s+days?\b/i.exec(clean);
     const dueInWeeks = /\b(?:due\s+in|in)\s+(\d+)\s+weeks?\b/i.exec(clean);
     if (dueInDays) {
@@ -333,42 +442,120 @@ export function parseSmartEntryClientFallback(
   }
 
   // 6. Detect category
-  let category = type === 'income' ? 'Salary & Freelance' : type === 'credit' ? 'Udharo / Credit' : 'Others';
-  for (const entry of CATEGORY_KEYWORDS) {
-    if (entry.keywords.some((kw) => lower.includes(kw))) {
-      category = entry.category;
-      break;
+  let category =
+    type === 'income'
+      ? 'Salary & Freelance'
+      : type === 'credit'
+      ? 'Udharo / Credit'
+      : 'Others';
+  if (action === 'transaction') {
+    for (const entry of CATEGORY_KEYWORDS) {
+      if (entry.keywords.some((kw) => matchesKeyword(lower, kw))) {
+        category = entry.category;
+        break;
+      }
     }
   }
 
-  // 7. Build a clean, readable description
+  // 7. Match optional savings/wallet account
+  const accountId =
+    action === 'transaction' && type === 'credit'
+      ? undefined
+      : matchWalletId(clean, context?.savingsAccounts);
+
+  // 8. Build a clean, readable description
   let description = clean
-    .replace(/(?:रु|रू|\brs\.?\b|\bnpr\b|\bkrw\b|\bgbp\b|£|₩|\bwon\b|\bpounds?\b)/gi, '')
-    .replace(/\b(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:k|lakh|lakhs|m)?\b/gi, '')
+    .replace(/(?:रु|रू|\brs\.?\b|\bnpr\b|\bkrw\b|₩|\bwon\b)/gi, '')
+    .replace(/\b(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:k|lakh|lakhs|m|만)?\b/gi, '')
     .replace(/\b(spent|paid|bought|received|got|on|for|yesterday|today)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!description || description.length < 2) {
+  if (action === 'credit-settlement' && partyName) {
+    description = `Repayment — ${partyName}`;
+  } else if (!description || description.length < 2) {
     description =
       type === 'credit'
-        ? `${creditDirection === 'receivable' ? 'Lent to' : 'Udharo from'} ${partyName}`
+        ? `${creditDirection === 'receivable' ? 'Lent to' : 'Borrowed from'} ${partyName}`
         : `${category} entry`;
   } else {
     description = description.charAt(0).toUpperCase() + description.slice(1);
   }
 
   return {
+    action,
     type,
     rawAmount,
     detectedCurrency,
     category,
     description,
     date,
+    accountId,
     creditDirection,
     partyName,
     dueDate,
+    matchedCreditId,
   };
+}
+
+/**
+ * Splits a multi-clause natural-language sentence into individual clauses
+ * without breaking formatted numbers like 18,000 or 50,000.
+ */
+export function splitSmartSentenceClauses(input: string): string[] {
+  const step1 = input
+    .split(/[\r\n;]+/)
+    .flatMap((chunk) =>
+      chunk.split(/,\s+(?=[a-zA-Z\u0900-\u097F\uAC00-\uD7AF₹रु₩\d])/)
+    )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const clauses: string[] = [];
+  for (const part of step1) {
+    const andParts = part.split(/\s+\band\b\s+/i);
+    if (andParts.length > 1) {
+      let buffer = andParts[0];
+      for (let i = 1; i < andParts.length; i++) {
+        const next = andParts[i];
+        if (/\d/.test(buffer) && /\d/.test(next)) {
+          clauses.push(buffer.trim());
+          buffer = next;
+        } else {
+          buffer = `${buffer} and ${next}`;
+        }
+      }
+      if (buffer.trim()) clauses.push(buffer.trim());
+    } else {
+      clauses.push(part);
+    }
+  }
+
+  return clauses.filter(Boolean);
+}
+
+export function parseSmartBatchClientFallback(
+  input: string,
+  activeCurrency: CurrencyCode,
+  todayISO: string = toISODate(),
+  context?: Pick<SmartParserContextOptions, 'savingsAccounts' | 'openCredits'>
+): RawParsePayload[] {
+  const clauses = splitSmartSentenceClauses(input);
+  if (clauses.length === 0) {
+    return [
+      parseSmartEntryClientFallback(input, activeCurrency, todayISO, context),
+    ];
+  }
+
+  const parsed = clauses.map((c) =>
+    parseSmartEntryClientFallback(c, activeCurrency, todayISO, context)
+  );
+  // If multiple fragments came back and only one has an amount, keep meaningful rows
+  const withAmount = parsed.filter((p) => p.rawAmount > 0);
+  if (withAmount.length > 0) {
+    return withAmount;
+  }
+  return [parsed[0]];
 }
 
 const BUILTIN_CATEGORIES = [
@@ -387,37 +574,68 @@ const BUILTIN_CATEGORIES = [
   'Others',
 ];
 
-function buildGeminiPrompt(
+function buildBatchGeminiPrompt(
   text: string,
   activeCurrency: CurrencyCode,
   todayISO: string,
-  customCategories: string[] = []
+  options?: SmartParserContextOptions
 ): string {
+  const customCategories = options?.customCategories || [];
   const categoryList = Array.from(
     new Set([...BUILTIN_CATEGORIES, ...customCategories])
   );
-  return `You are a financial transaction parser for "Mero Khata", a personal finance & udharo ledger app.
-Extract a structured JSON object from the user's natural language input.
+  const accountsText =
+    options?.savingsAccounts && options.savingsAccounts.length > 0
+      ? options.savingsAccounts.map((a) => `${a.id}: "${a.name}"`).join(', ')
+      : 'none';
+  const creditsText =
+    options?.openCredits && options.openCredits.length > 0
+      ? options.openCredits
+          .map(
+            (c) =>
+              `${c.id}: ${c.partyName} (${c.direction}, remaining ${c.remaining})`
+          )
+          .join('; ')
+      : 'none';
+
+  return `You are an intelligent financial parser for "Mero Khata", a personal finance & udharo ledger app supporting English, Nepali, Romanized Nepali, and Korean terms.
+Parse the user's sentence or paragraph into ONE OR MORE structured entries inside a JSON object { "entries": [...] }.
 Reference today date: ${todayISO}.
-User's currently active currency: ${activeCurrency} (supported: NPR, KRW, GBP).
+User's active currency: ${activeCurrency} (ONLY supported currencies: "NPR", "KRW").
 
-IMPORTANT CURRENCY RULE (NO DOUBLE CONVERSION):
-- Return "rawAmount" as the exact numeric amount mentioned in the text (do NOT convert it yourself).
-- Return "detectedCurrency" as "NPR", "KRW", or "GBP" ONLY if the user explicitly specified a currency symbol or code (e.g. रु, Rs, NPR, ₩, KRW, won, £, GBP, pounds). If no currency was explicitly mentioned, set "detectedCurrency" to "${activeCurrency}".
-
+User wallets/accounts: [${accountsText}]
+User open credit/debt entries: [${creditsText}]
 Allowed categories: ${categoryList.map((c) => `"${c}"`).join(' | ')}
 
-Return strictly valid JSON with these fields:
+PARSING RULES:
+1. Multi-entry: Split multiple items in one sentence (e.g. "metro 1800, bus 1550, borrowed 50000 from Ramesh, gave 10000 to Suman") into separate entries in "entries".
+2. NO DOUBLE CURRENCY CONVERSION:
+   - "rawAmount": exact numeric number mentioned (expand "50k" -> 50000, "1만" -> 10000, "2 lakh" -> 200000). Do NOT convert currency yourself.
+   - "detectedCurrency": "NPR" or "KRW" ONLY if explicitly mentioned (रु/Rs/NPR vs ₩/KRW/won/원). Otherwise set to "${activeCurrency}".
+3. Debt/Credit vs Repayment:
+   - Borrowed / udharo / "bata liye" -> action: "transaction", type: "credit", creditDirection: "payable", partyName: lender name, category: "Udharo / Credit".
+   - Lent / gave money to person / "lai diye" -> action: "transaction", type: "credit", creditDirection: "receivable", partyName: receiver name, category: "Udharo / Credit".
+   - Paid back / returned / repaid / settled -> if party matches an open credit above, set action: "credit-settlement", type: "credit", matchedCreditId: matching credit id, partyName: matching partyName.
+4. Wallet match: If the clause mentions a wallet/account (like eSewa, Cash, Nabil, Kakao, Bank) matching one above, set "accountId" to its exact id; otherwise omit it.
+
+Return strictly valid JSON:
 {
-  "type": "expense" | "income" | "credit",
-  "rawAmount": number,
-  "detectedCurrency": "NPR" | "KRW" | "GBP",
-  "category": string,
-  "description": string,
-  "date": "YYYY-MM-DD",
-  "creditDirection": "payable" | "receivable",
-  "partyName": string,
-  "dueDate": "YYYY-MM-DD"
+  "entries": [
+    {
+      "action": "transaction" | "credit-settlement",
+      "type": "expense" | "income" | "credit",
+      "rawAmount": number,
+      "detectedCurrency": "NPR" | "KRW",
+      "category": string,
+      "description": string,
+      "date": "YYYY-MM-DD",
+      "accountId": string | null,
+      "creditDirection": "payable" | "receivable" | null,
+      "partyName": string | null,
+      "dueDate": "YYYY-MM-DD" | null,
+      "matchedCreditId": string | null
+    }
+  ]
 }
 
 User input: "${text}"`;
@@ -427,28 +645,48 @@ function normalizeParsedPayload(
   p: Record<string, unknown>,
   input: string,
   activeCurrency: CurrencyCode,
-  todayISO: string
+  todayISO: string,
+  context?: Pick<SmartParserContextOptions, 'savingsAccounts' | 'openCredits'>
 ): RawParsePayload | null {
   if (!p || typeof p.rawAmount !== 'number' || !Number.isFinite(p.rawAmount)) {
     return null;
   }
   const validCurrency: CurrencyCode =
-    p.detectedCurrency === 'NPR' ||
-    p.detectedCurrency === 'KRW' ||
-    p.detectedCurrency === 'GBP'
+    p.detectedCurrency === 'KRW' || p.detectedCurrency === 'NPR'
       ? p.detectedCurrency
       : activeCurrency;
 
+  const validAction: SmartBatchAction =
+    p.action === 'credit-settlement' ? 'credit-settlement' : 'transaction';
+
+  const type: TransactionType =
+    validAction === 'credit-settlement'
+      ? 'credit'
+      : p.type === 'income' || p.type === 'credit' || p.type === 'expense'
+      ? p.type
+      : 'expense';
+
+  const validAccountId =
+    typeof p.accountId === 'string' &&
+    context?.savingsAccounts?.some((a) => a.id === p.accountId)
+      ? p.accountId
+      : undefined;
+
+  const matchedCredit =
+    validAction === 'credit-settlement' && typeof p.matchedCreditId === 'string'
+      ? context?.openCredits?.find((c) => c.id === p.matchedCreditId)
+      : undefined;
+
   return {
-    type:
-      p.type === 'income' || p.type === 'credit' || p.type === 'expense'
-        ? p.type
-        : 'expense',
+    action: matchedCredit ? 'credit-settlement' : 'transaction',
+    type,
     rawAmount: Number(p.rawAmount) || 0,
     detectedCurrency: validCurrency,
     category:
       typeof p.category === 'string' && p.category.trim()
         ? p.category.trim()
+        : type === 'credit'
+        ? 'Udharo / Credit'
         : 'Others',
     description:
       typeof p.description === 'string' && p.description.trim()
@@ -458,13 +696,60 @@ function normalizeParsedPayload(
       typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date)
         ? p.date
         : todayISO,
+    accountId: validAccountId,
     creditDirection:
-      p.creditDirection === 'receivable' ? 'receivable' : 'payable',
-    partyName: typeof p.partyName === 'string' ? p.partyName : undefined,
+      matchedCredit?.direction ||
+      (p.creditDirection === 'receivable' ? 'receivable' : 'payable'),
+    partyName:
+      matchedCredit?.partyName ||
+      (typeof p.partyName === 'string' && p.partyName.trim()
+        ? p.partyName.trim()
+        : undefined),
     dueDate:
       typeof p.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate)
         ? p.dueDate
         : undefined,
+    matchedCreditId: matchedCredit?.id,
+  };
+}
+
+function finalizeBatchEntry(
+  raw: RawParsePayload,
+  index: number,
+  activeCurrency: CurrencyCode,
+  ratesToNPR: Record<CurrencyCode, number>
+): SmartBatchEntry {
+  const wasConverted = raw.detectedCurrency !== activeCurrency;
+  const convertedAmount = wasConverted
+    ? convertCurrency(
+        raw.rawAmount,
+        raw.detectedCurrency,
+        activeCurrency,
+        ratesToNPR
+      )
+    : roundForCurrency(raw.rawAmount, activeCurrency);
+
+  return {
+    id: `sb-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    action: raw.action,
+    type: raw.type,
+    rawAmount: raw.rawAmount,
+    detectedCurrency: raw.detectedCurrency,
+    convertedAmount,
+    wasConverted,
+    category: raw.category,
+    description: raw.description,
+    date: raw.date,
+    accountId: raw.accountId,
+    creditDirection:
+      raw.type === 'credit' ? raw.creditDirection || 'payable' : undefined,
+    partyName: raw.type === 'credit' ? raw.partyName : undefined,
+    dueDate:
+      raw.type === 'credit' && raw.action === 'transaction'
+        ? raw.dueDate || toISODate(addDaysMidnight(raw.date, 14))
+        : undefined,
+    matchedCreditId: raw.matchedCreditId,
+    selected: true,
   };
 }
 
@@ -519,29 +804,28 @@ export async function testGeminiApiKey(
 }
 
 /**
- * Parses natural-language input via:
+ * Multi-entry natural-language parser:
  * 1) Device-stored Gemini API key (works directly on GitHub Pages / mobile PWA)
  * 2) Optional local Express `./api/gemini/parse` backend
- * 3) Built-in deterministic client-side parser when offline or unconfigured.
- * Guarantees currency is converted AT MOST ONCE.
+ * 3) Upgraded multi-clause client-side fallback when offline or unconfigured.
+ * Guarantees currency is converted AT MOST ONCE per entry.
  */
-export async function parseSmartEntry(
+export async function parseSmartBatch(
   input: string,
   activeCurrency: CurrencyCode,
   ratesToNPR: Record<CurrencyCode, number>,
   todayISO: string = toISODate(),
-  options?: { deviceApiKey?: string; customCategories?: string[] }
-): Promise<SmartParseResult> {
-  let rawPayload: RawParsePayload | null = null;
+  options?: SmartParserContextOptions
+): Promise<SmartBatchParseResult> {
+  let rawEntries: RawParsePayload[] | null = null;
   let source: 'gemini-api' | 'client-fallback' = 'client-fallback';
-  const customCategories = options?.customCategories || [];
   const deviceKey = (options?.deviceApiKey || '').trim();
 
-  // Priority 1: Direct browser Gemini API (Device-Only BYOK for GitHub Pages / mobile)
+  // Priority 1: Direct browser Gemini API
   if (deviceKey) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 10000);
 
       const response = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
@@ -557,11 +841,11 @@ export async function parseSmartEntry(
                 role: 'user',
                 parts: [
                   {
-                    text: buildGeminiPrompt(
+                    text: buildBatchGeminiPrompt(
                       input,
                       activeCurrency,
                       todayISO,
-                      customCategories
+                      options
                     ),
                   },
                 ],
@@ -583,14 +867,25 @@ export async function parseSmartEntry(
         const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (typeof rawJson === 'string') {
           const parsedObj = JSON.parse(rawJson) as Record<string, unknown>;
-          const normalized = normalizeParsedPayload(
-            parsedObj,
-            input,
-            activeCurrency,
-            todayISO
-          );
-          if (normalized) {
-            rawPayload = normalized;
+          const list = Array.isArray(parsedObj?.entries)
+            ? parsedObj.entries
+            : [parsedObj];
+          const normalizedList = list
+            .map((item) =>
+              normalizeParsedPayload(
+                item as Record<string, unknown>,
+                input,
+                activeCurrency,
+                todayISO,
+                options
+              )
+            )
+            .filter(
+              (x: RawParsePayload | null): x is RawParsePayload =>
+                x !== null && x.rawAmount > 0
+            );
+          if (normalizedList.length > 0) {
+            rawEntries = normalizedList;
             source = 'gemini-api';
           }
         }
@@ -601,10 +896,10 @@ export async function parseSmartEntry(
   }
 
   // Priority 2: Optional local Express + Gemini backend
-  if (!rawPayload) {
+  if (!rawEntries) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2400);
+      const timer = setTimeout(() => controller.abort(), 2800);
 
       const response = await fetch('./api/gemini/parse', {
         method: 'POST',
@@ -613,7 +908,10 @@ export async function parseSmartEntry(
           text: input,
           activeCurrency,
           todayISO,
-          customCategories,
+          customCategories: options?.customCategories || [],
+          savingsAccounts: options?.savingsAccounts || [],
+          openCredits: options?.openCredits || [],
+          batch: true,
         }),
         signal: controller.signal,
       });
@@ -622,15 +920,28 @@ export async function parseSmartEntry(
 
       if (response.ok) {
         const data = await response.json();
-        if (data?.parsed && typeof data.parsed === 'object') {
-          const normalized = normalizeParsedPayload(
-            data.parsed as Record<string, unknown>,
-            input,
-            activeCurrency,
-            todayISO
-          );
-          if (normalized) {
-            rawPayload = normalized;
+        const rawList = Array.isArray(data?.entries)
+          ? data.entries
+          : data?.parsed && typeof data.parsed === 'object'
+          ? [data.parsed]
+          : null;
+        if (rawList) {
+          const normalizedList = rawList
+            .map((item: unknown) =>
+              normalizeParsedPayload(
+                item as Record<string, unknown>,
+                input,
+                activeCurrency,
+                todayISO,
+                options
+              )
+            )
+            .filter(
+              (x: RawParsePayload | null): x is RawParsePayload =>
+                x !== null && x.rawAmount > 0
+            );
+          if (normalizedList.length > 0) {
+            rawEntries = normalizedList;
             source = 'gemini-api';
           }
         }
@@ -640,27 +951,56 @@ export async function parseSmartEntry(
     }
   }
 
-  // Priority 3: Offline deterministic client-side parser
-  if (!rawPayload) {
-    rawPayload = parseSmartEntryClientFallback(input, activeCurrency, todayISO);
+  // Priority 3: Offline multi-clause deterministic client-side parser
+  if (!rawEntries) {
+    rawEntries = parseSmartBatchClientFallback(
+      input,
+      activeCurrency,
+      todayISO,
+      options
+    );
     source = 'client-fallback';
   }
 
-  // SINGLE CURRENCY CONVERSION POINT — prevents double conversion!
-  const wasConverted = rawPayload.detectedCurrency !== activeCurrency;
-  const convertedAmount = wasConverted
-    ? convertCurrency(
-        rawPayload.rawAmount,
-        rawPayload.detectedCurrency,
-        activeCurrency,
-        ratesToNPR
-      )
-    : roundForCurrency(rawPayload.rawAmount, activeCurrency);
-
   return {
-    ...rawPayload,
-    convertedAmount,
-    wasConverted,
+    entries: rawEntries.map((raw, idx) =>
+      finalizeBatchEntry(raw, idx, activeCurrency, ratesToNPR)
+    ),
     source,
+  };
+}
+
+/**
+ * Single-entry convenience wrapper over parseSmartBatch.
+ */
+export async function parseSmartEntry(
+  input: string,
+  activeCurrency: CurrencyCode,
+  ratesToNPR: Record<CurrencyCode, number>,
+  todayISO: string = toISODate(),
+  options?: SmartParserContextOptions
+): Promise<SmartParseResult> {
+  const batch = await parseSmartBatch(
+    input,
+    activeCurrency,
+    ratesToNPR,
+    todayISO,
+    options
+  );
+  const first = batch.entries[0];
+  return {
+    type: first.type,
+    rawAmount: first.rawAmount,
+    detectedCurrency: first.detectedCurrency,
+    convertedAmount: first.convertedAmount,
+    wasConverted: first.wasConverted,
+    category: first.category,
+    description: first.description,
+    date: first.date,
+    accountId: first.accountId,
+    creditDirection: first.creditDirection,
+    partyName: first.partyName,
+    dueDate: first.dueDate,
+    source: batch.source,
   };
 }

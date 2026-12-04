@@ -122,10 +122,29 @@ export function mergeSettingsWithDefaults(
   partial?: Partial<AppSettings>,
   isExistingStorage = false
 ): AppSettings {
-  const s = partial || {};
+  const s = (partial || {}) as Partial<AppSettings> & {
+    currency?: string;
+    visibleCurrencies?: string[];
+  };
+  const sanitizedCurrency: CurrencyCode =
+    s.currency === 'KRW' || s.currency === 'NPR'
+      ? s.currency
+      : DEFAULT_SETTINGS.currency;
+
+  const sanitizedVisible: CurrencyCode[] = Array.isArray(s.visibleCurrencies)
+    ? s.visibleCurrencies.filter(
+        (c): c is CurrencyCode => c === 'NPR' || c === 'KRW'
+      )
+    : [];
+
+  const rawRates = (s.exchangeRatesToNPR || {}) as Partial<
+    Record<string, number>
+  >;
+
   return {
     ...DEFAULT_SETTINGS,
     ...s,
+    currency: sanitizedCurrency,
     onboardingComplete:
       typeof s.onboardingComplete === 'boolean'
         ? s.onboardingComplete
@@ -142,12 +161,17 @@ export function mergeSettingsWithDefaults(
       ? { ...DEFAULT_SETTINGS.dashboardWidgets, ...s.dashboardWidgets }
       : { ...DEFAULT_SETTINGS.dashboardWidgets },
     exchangeRatesToNPR: {
-      ...DEFAULT_SETTINGS.exchangeRatesToNPR,
-      ...(s.exchangeRatesToNPR || {}),
+      NPR: 1,
+      KRW:
+        typeof rawRates.KRW === 'number' &&
+        Number.isFinite(rawRates.KRW) &&
+        rawRates.KRW > 0
+          ? rawRates.KRW
+          : DEFAULT_SETTINGS.exchangeRatesToNPR.KRW,
     },
     visibleCurrencies:
-      Array.isArray(s.visibleCurrencies) && s.visibleCurrencies.length > 0
-        ? s.visibleCurrencies
+      sanitizedVisible.length > 0
+        ? Array.from(new Set(sanitizedVisible))
         : DEFAULT_SETTINGS.visibleCurrencies,
     customCategories: Array.isArray(s.customCategories)
       ? s.customCategories

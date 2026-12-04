@@ -26,6 +26,7 @@ import {
   RecurringBill,
   SavingsAccount,
   SavingsGoal,
+  SmartBatchEntry,
   ThemeMode,
   Transaction,
   WishlistItem,
@@ -39,13 +40,14 @@ import {
 import {
   ACCENT_THEMES,
   convertCurrency,
+  getDefaultShortcutsForCurrency,
+  isBuiltinDefaultShortcutId,
   roundForCurrency,
 } from './utils/currency';
 import {
   convertSeedDataCurrency,
   createCleanEmptyData,
   createInitialSeedData,
-  DEFAULT_SETTINGS,
 } from './utils/seedData';
 import {
   AutoSnapshot,
@@ -174,6 +176,12 @@ export const App: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalMode, setAddModalMode] = useState<'manual' | 'smart'>('manual');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const lastBatchUndoRef = useRef<{
+    transactions: Transaction[];
+    creditLedger: CreditItem[];
+    savingsAccounts: SavingsAccount[];
+  } | null>(null);
+  const [hasBatchUndo, setHasBatchUndo] = useState(false);
 
   const {
     settings,
@@ -357,6 +365,19 @@ export const App: React.FC = () => {
       const conv = (val: number) =>
         convertCurrency(val, fromCurrency, newCurrency, rates);
 
+      const customUserShortcuts = prev.settings.quickShortcuts
+        .filter((qs) => !isBuiltinDefaultShortcutId(qs.id))
+        .map((qs) => ({ ...qs, amount: conv(qs.amount) }));
+      const hasBuiltins = prev.settings.quickShortcuts.some((qs) =>
+        isBuiltinDefaultShortcutId(qs.id)
+      );
+      const nextQuickShortcuts = hasBuiltins
+        ? [
+            ...getDefaultShortcutsForCurrency(newCurrency),
+            ...customUserShortcuts,
+          ]
+        : customUserShortcuts;
+
       return {
         ...prev,
         schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -364,10 +385,7 @@ export const App: React.FC = () => {
           ...prev.settings,
           currency: newCurrency,
           monthlyBudgetLimit: conv(prev.settings.monthlyBudgetLimit),
-          quickShortcuts: prev.settings.quickShortcuts.map((qs) => ({
-            ...qs,
-            amount: conv(qs.amount),
-          })),
+          quickShortcuts: nextQuickShortcuts,
         },
         transactions: prev.transactions.map((tx) => ({
           ...tx,
@@ -438,11 +456,10 @@ export const App: React.FC = () => {
   const handleCompleteOnboarding = (result: OnboardingResult) => {
     setAppState((prev) => {
       const rates = prev.settings.exchangeRatesToNPR;
-      const baseShortcuts = DEFAULT_SETTINGS.quickShortcuts.map((qs) => ({
-        ...qs,
-        amount: convertCurrency(qs.amount, 'NPR', result.currency, rates),
-        accountId: result.startWithDemo ? qs.accountId : undefined,
-      }));
+      const baseShortcuts = getDefaultShortcutsForCurrency(
+        result.currency,
+        result.startWithDemo
+      );
 
       const nextData = result.startWithDemo
         ? convertSeedDataCurrency(
@@ -760,6 +777,211 @@ export const App: React.FC = () => {
     });
 
     return newTxId;
+  };
+
+  const handleUndoLastBatch = () => {
+    const snap = lastBatchUndoRef.current;
+    if (!snap) return;
+    setAppState((prev) => ({
+      ...prev,
+      transactions: snap.transactions,
+      creditLedger: snap.creditLedger,
+      savingsAccounts: snap.savingsAccounts,
+    }));
+    lastBatchUndoRef.current = null;
+    setHasBatchUndo(false);
+  };
+
+  const handleCommitSmartBatch = (entries: SmartBatchEntry[]): number => {
+    const validEntries = entries.filter(
+      (e) =>
+        e.selected &&
+        Number.isFinite(e.convertedAmount) &&
+        e.convertedAmount > 0
+    );
+    if (validEntries.length === 0) return 0;
+
+    setAppState((prev) => {
+      lastBatchUndoRef.current = {
+        transactions: prev.transactions,
+        creditLedger: prev.creditLedger,
+        savingsAccounts: prev.savingsAccounts,
+      };
+
+      const cur = prev.settings.currency;
+      const todayISO = toISODate();
+      let nextTransactions = [...prev.transactions];
+      let nextCreditLedger = [...prev.creditLedger];
+      let nextAccounts = [...prev.savingsAccounts];
+
+      validEntries.forEach((entry, idx) => {
+        const roundedAmount = roundForCurrency(entry.convertedAmount, cur);
+        const suffix = `${Date.now()}-${idx}-${Math.random()
+          .toString(36)
+          .slice(2, 5)}`;
+
+        if (entry.action === 'credit-settlement' && entry.matchedCreditId) {
+          const target = nextCreditLedger.find(
+            (cr) => cr.id === entry.matchedCreditId
+          );
+          if (target) {
+            const newPaidAmount = roundForCurrency(
+              Math.min(target.totalAmount, target.paidAmount + roundedAmount),
+              cur
+            );
+            const newRemaining = roundForCurrency(
+              Math.max(0, target.totalAmount - newPaidAmount),
+              cur
+            );
+            const isSettled = newRemaining <= 0;
+            const settlementTxId = `tx-settle-${suffix}`;
+
+            nextCreditLedger = nextCreditLedger.map((cr) => {
+              if (cr.id !== target.id) return cr;
+              return {
+                ...cr,
+                paidAmount: newPaidAmount,
+                status: (isSettled
+                  ? 'settled'
+                  : 'partial') as CreditItem['status'],
+                payments: [
+                  ...cr.payments,
+                  {
+                    id: `pay-${suffix}`,
+                    amount: roundedAmount,
+                    date: entry.date || todayISO,
+                    note: entry.description || 'Quick-Log repayment',
+                    linkedSettlementTxId: settlementTxId,
+                  },
+                ],
+              };
+            });
+
+            nextTransactions = nextTransactions.map((tx) => {
+              if (
+                tx.id === target.linkedTransactionId ||
+                tx.linkedCreditId === target.id
+              ) {
+                return {
+                  ...tx,
+                  amount: newRemaining,
+                  description: isSettled
+                    ? `${target.description} (Settled)`
+                    : `${target.description} (Paid ${newPaidAmount}/${target.totalAmount})`,
+                };
+              }
+              return tx;
+            });
+
+            const txType =
+              target.direction === 'payable' ? 'expense' : 'income';
+            const cashSettlementTx: Transaction = {
+              id: settlementTxId,
+              type: txType,
+              amount: roundedAmount,
+              category: 'Udharo / Credit',
+              description: `${
+                target.direction === 'payable'
+                  ? 'Paid Udharo to'
+                  : 'Received Udharo from'
+              } ${target.partyName}`,
+              date: entry.date || todayISO,
+              accountId: entry.accountId,
+              partyName: target.partyName,
+              isCreditSettlement: true,
+              createdAt: todayISO,
+            };
+            nextTransactions = [cashSettlementTx, ...nextTransactions];
+
+            if (entry.accountId) {
+              const delta = txType === 'income' ? roundedAmount : -roundedAmount;
+              nextAccounts = applyAccountDelta(
+                nextAccounts,
+                entry.accountId,
+                delta,
+                todayISO,
+                cur
+              );
+            }
+            return;
+          }
+        }
+
+        // Standard transaction (expense, income, or new credit)
+        const txId = `tx-${suffix}`;
+        if (entry.type === 'credit') {
+          const creditId = `cr-${suffix}`;
+          const dir = entry.creditDirection || 'payable';
+          const party = entry.partyName?.trim() || 'Contact';
+          const due =
+            entry.dueDate ||
+            toISODate(addDaysMidnight(entry.date || todayISO, 14));
+
+          const newTx: Transaction = {
+            id: txId,
+            type: 'credit',
+            amount: roundedAmount,
+            category: entry.category || 'Udharo / Credit',
+            description: entry.description.trim() || `${party} (${dir})`,
+            date: entry.date || todayISO,
+            creditDirection: dir,
+            partyName: party,
+            dueDate: due,
+            linkedCreditId: creditId,
+            createdAt: todayISO,
+          };
+          const newCredit: CreditItem = {
+            id: creditId,
+            direction: dir,
+            partyName: party,
+            description: entry.description.trim() || `${party} (${dir})`,
+            totalAmount: roundedAmount,
+            paidAmount: 0,
+            category: entry.category || 'Udharo / Credit',
+            createdAt: entry.date || todayISO,
+            dueDate: due,
+            status: 'pending',
+            payments: [],
+            linkedTransactionId: txId,
+          };
+          nextTransactions = [newTx, ...nextTransactions];
+          nextCreditLedger = [newCredit, ...nextCreditLedger];
+        } else {
+          const newTx: Transaction = {
+            id: txId,
+            type: entry.type,
+            amount: roundedAmount,
+            category: entry.category || 'Others',
+            description: entry.description.trim() || 'Quick-Log entry',
+            date: entry.date || todayISO,
+            accountId: entry.accountId,
+            createdAt: todayISO,
+          };
+          nextTransactions = [newTx, ...nextTransactions];
+          if (entry.accountId) {
+            const delta =
+              entry.type === 'income' ? roundedAmount : -roundedAmount;
+            nextAccounts = applyAccountDelta(
+              nextAccounts,
+              entry.accountId,
+              delta,
+              todayISO,
+              cur
+            );
+          }
+        }
+      });
+
+      return {
+        ...prev,
+        transactions: nextTransactions,
+        creditLedger: nextCreditLedger,
+        savingsAccounts: nextAccounts,
+      };
+    });
+
+    setHasBatchUndo(true);
+    return validEntries.length;
   };
 
   // Credit Ledger Handlers (Two-way synced)
@@ -1703,6 +1925,9 @@ export const App: React.FC = () => {
             }
             onPromoteScratchpadToNote={handlePromoteScratchpadToNote}
             onSaveDailyCheckIn={handleSaveDailyCheckIn}
+            onCommitSmartBatch={handleCommitSmartBatch}
+            onUndoLastBatch={handleUndoLastBatch}
+            hasBatchUndo={hasBatchUndo}
             onExportBackup={handleExportBackup}
             onOpenSettings={() => navigateTo('settings')}
             onNavigateToView={navigateTo}
@@ -1906,11 +2131,13 @@ export const App: React.FC = () => {
         editingTransaction={editingTx}
         settings={settings}
         savingsAccounts={savingsAccounts}
+        creditLedger={creditLedger}
         onClose={() => {
           setIsAddModalOpen(false);
           setEditingTx(null);
         }}
         onSave={handleSaveTransaction}
+        onCommitSmartBatch={handleCommitSmartBatch}
       />
     </div>
   );

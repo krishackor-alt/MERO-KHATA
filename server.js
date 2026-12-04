@@ -70,6 +70,9 @@ app.post('/api/gemini/parse', async (req, res) => {
     activeCurrency = 'NPR',
     todayISO,
     customCategories = [],
+    savingsAccounts = [],
+    openCredits = [],
+    batch = false,
   } = req.body || {};
 
   if (!text || typeof text !== 'string') {
@@ -109,29 +112,47 @@ app.post('/api/gemini/parse', async (req, res) => {
           : []),
       ])
     );
+    const accountsText =
+      Array.isArray(savingsAccounts) && savingsAccounts.length > 0
+        ? savingsAccounts.map((a) => `${a.id}: "${a.name}"`).join(', ')
+        : 'none';
+    const creditsText =
+      Array.isArray(openCredits) && openCredits.length > 0
+        ? openCredits
+            .map((c) => `${c.id}: ${c.partyName} (${c.direction}, remaining ${c.remaining})`)
+            .join('; ')
+        : 'none';
 
-    const systemPrompt = `You are a financial transaction parser for "Mero Khata", a personal finance & udharo ledger app.
-Extract a structured JSON object from the user's natural language input.
+    const systemPrompt = `You are a financial transaction parser for "Mero Khata", a personal finance & udharo ledger app supporting English, Nepali, Romanized Nepali, and Korean terms.
 Reference today date: ${referenceDate}.
-User's currently active currency: ${activeCurrency} (supported: NPR, KRW, GBP).
+User's currently active currency: ${activeCurrency} (supported: NPR, KRW).
+User wallets/accounts: [${accountsText}]
+User open credit/debt entries: [${creditsText}]
 
 IMPORTANT CURRENCY RULE (NO DOUBLE CONVERSION):
 - Return "rawAmount" as the exact numeric amount mentioned in the text (do NOT convert it yourself).
-- Return "detectedCurrency" as "NPR", "KRW", or "GBP" ONLY if the user explicitly specified a currency symbol or code (e.g. रु, Rs, NPR, ₩, KRW, won, £, GBP, pounds). If no currency was explicitly mentioned, set "detectedCurrency" to "${activeCurrency}".
+- Return "detectedCurrency" as "NPR" or "KRW" ONLY if explicitly specified (e.g. रु, Rs, NPR, ₩, KRW, won, 원). Otherwise set to "${activeCurrency}".
 
 Allowed categories: ${allowedCategories.map((c) => `"${c}"`).join(' | ')}
 
-Return strictly valid JSON with these fields:
+Return strictly valid JSON ${
+      batch
+        ? `as { "entries": [ ... ] } containing every transaction or debt repayment mentioned in the text, each item matching:`
+        : 'with these fields:'
+    }
 {
+  "action": "transaction" | "credit-settlement",
   "type": "expense" | "income" | "credit",
   "rawAmount": number,
-  "detectedCurrency": "NPR" | "KRW" | "GBP",
+  "detectedCurrency": "NPR" | "KRW",
   "category": string,
   "description": string,
   "date": "YYYY-MM-DD",
-  "creditDirection": "payable" | "receivable",
-  "partyName": string,
-  "dueDate": "YYYY-MM-DD"
+  "accountId": string | null,
+  "creditDirection": "payable" | "receivable" | null,
+  "partyName": string | null,
+  "dueDate": "YYYY-MM-DD" | null,
+  "matchedCreditId": string | null
 }`;
 
     const response = await fetch(
@@ -171,6 +192,13 @@ Return strictly valid JSON with these fields:
     }
 
     const parsed = JSON.parse(rawJson);
+    if (batch) {
+      const entries = Array.isArray(parsed?.entries) ? parsed.entries : [parsed];
+      return res.json({
+        source: 'gemini-api',
+        entries,
+      });
+    }
     return res.json({
       source: 'gemini-api',
       parsed,

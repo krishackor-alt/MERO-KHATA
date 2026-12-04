@@ -1,4 +1,4 @@
-export type CurrencyCode = 'NPR' | 'KRW' | 'GBP';
+export type CurrencyCode = 'NPR' | 'KRW';
 export type CalendarMode = 'AD' | 'BS';
 export type ThemeMode = 'light' | 'dark';
 export type TransactionType = 'expense' | 'income' | 'credit';
@@ -241,9 +241,36 @@ export interface SmartParseResult {
   category: string;
   description: string;
   date: string;
+  accountId?: string;
   creditDirection?: CreditDirection;
   partyName?: string;
   dueDate?: string;
   source: 'gemini-api' | 'client-fallback';
   confidenceNote?: string;
+}
+
+export type SmartBatchAction = 'transaction' | 'credit-settlement';
+
+export interface SmartBatchEntry {
+  id: string;
+  action: SmartBatchAction;
+  type: TransactionType;
+  rawAmount: number;
+  detectedCurrency: CurrencyCode;
+  convertedAmount: number;
+  wasConverted: boolean;
+  category: string;
+  description: string;
+  date: string;
+  accountId?: string;
+  creditDirection?: CreditDirection;
+  partyName?: string;
+  dueDate?: string;
+  matchedCreditId?: string;
+  selected: boolean;
+}
+
+export interface SmartBatchParseResult {
+  entries: SmartBatchEntry[];
+  source: 'gemini-api' | 'client-fallback';
 }

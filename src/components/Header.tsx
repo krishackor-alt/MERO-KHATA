@@ -51,7 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
   const shownCurrencies: CurrencyCode[] =
     visibleCurrencies && visibleCurrencies.length > 0
       ? visibleCurrencies
-      : ['NPR', 'KRW', 'GBP'];
+      : ['NPR', 'KRW'];
 
   return (
     <header className="sticky top-0 z-30 safe-top border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">

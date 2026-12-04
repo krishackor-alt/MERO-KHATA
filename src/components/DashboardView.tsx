@@ -35,6 +35,7 @@ import {
   MoodType,
   QuickShortcut,
   SavingsAccount,
+  SmartBatchEntry,
   Transaction,
 } from '../types';
 import {
@@ -50,6 +51,8 @@ import {
 import { formatCurrency, getCategoryMeta } from '../utils/currency';
 import { BACKUP_REMINDER_SNOOZE_KEY } from '../utils/storage';
 import { MOOD_OPTIONS } from './NotesJournalView';
+import { SmartQuickLogBar } from './SmartQuickLogBar';
+import { SpendingVisualsStrip } from './SpendingVisualsStrip';
 
 interface DashboardViewProps {
   settings: AppSettings;
@@ -69,6 +72,9 @@ interface DashboardViewProps {
   onUpdateScratchpad: (text: string) => void;
   onPromoteScratchpadToNote: () => void;
   onSaveDailyCheckIn: (entry: Omit<DailyCheckIn, 'updatedAt'>) => void;
+  onCommitSmartBatch: (entries: SmartBatchEntry[]) => number;
+  onUndoLastBatch: () => void;
+  hasBatchUndo: boolean;
   onExportBackup?: () => void;
   onOpenSettings: () => void;
   onNavigateToView: (view: ActiveView) => void;
@@ -92,6 +98,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateScratchpad,
   onPromoteScratchpadToNote,
   onSaveDailyCheckIn,
+  onCommitSmartBatch,
+  onUndoLastBatch,
+  hasBatchUndo,
   onExportBackup,
   onOpenSettings,
   onNavigateToView,
@@ -117,13 +126,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetInput, setBudgetInput] = useState(String(monthlyBudgetLimit));
 
-  // Quick Shortcut toast + Undo state
+  // Quick Shortcut toast + Undo state + tap animation
   const [shortcutToast, setShortcutToast] = useState<{
     txId: string;
     label: string;
     amount: number;
     walletName?: string;
   } | null>(null);
+  const [justTappedShortcutId, setJustTappedShortcutId] = useState<string | null>(
+    null
+  );
 
   // Scratchpad saved feedback
   const [scratchSavedFeedback, setScratchSavedFeedback] = useState(false);
@@ -362,6 +374,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const wallet = qs.accountId
       ? savingsAccounts.find((a) => a.id === qs.accountId)
       : undefined;
+    setJustTappedShortcutId(qs.id);
+    setTimeout(() => {
+      setJustTappedShortcutId((curr) => (curr === qs.id ? null : curr));
+    }, 900);
     setShortcutToast({
       txId,
       label: `${qs.emoji} ${qs.label}`,
@@ -754,13 +770,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
+      {/* AI Multi-Entry Quick-Log Sentence Bar */}
+      <SmartQuickLogBar
+        settings={settings}
+        savingsAccounts={savingsAccounts}
+        creditLedger={creditLedger}
+        onCommitBatch={onCommitSmartBatch}
+        onUndoLastBatch={onUndoLastBatch}
+        hasBatchUndo={hasBatchUndo}
+        onOpenSettings={onOpenSettings}
+      />
+
       {/* 1-Tap Quick-Spend Shortcuts Bar */}
       {dashboardWidgets.showQuickShortcuts && (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 sm:px-4 shadow-sm space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span>1-Tap Quick Spend</span>
+              <span>1-Tap Quick Spend ({currency})</span>
             </span>
             <button
               type="button"
@@ -781,27 +808,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 + Add 1-tap shortcuts in Settings
               </button>
             ) : (
-              quickShortcuts.map((qs) => (
-                <button
-                  key={qs.id}
-                  type="button"
-                  onClick={() => handleTriggerShortcut(qs)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-crimson-500/10 hover:border-crimson-500/40 border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition active:scale-95"
-                >
-                  <span>{qs.emoji}</span>
-                  <span className="text-slate-800 dark:text-slate-100">
-                    {qs.label}
-                  </span>
-                  <span className="text-crimson-600 dark:text-crimson-400 font-bold">
-                    {formatCurrency(qs.amount, currency, { privacyMode })}
-                  </span>
-                </button>
-              ))
+              quickShortcuts.map((qs) => {
+                const isJustTapped = justTappedShortcutId === qs.id;
+                return (
+                  <button
+                    key={qs.id}
+                    type="button"
+                    onClick={() => handleTriggerShortcut(qs)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 ${
+                      isJustTapped
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300 shadow-sm animate-popIn'
+                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-crimson-500/10 hover:border-crimson-500/40 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <span>{isJustTapped ? '✅' : qs.emoji}</span>
+                    <span className="text-slate-800 dark:text-slate-100">
+                      {qs.label}
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        isJustTapped
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-crimson-600 dark:text-crimson-400'
+                      }`}
+                    >
+                      {formatCurrency(qs.amount, currency, { privacyMode })}
+                    </span>
+                  </button>
+                );
+              })
             )}
           </div>
 
           {shortcutToast && (
-            <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-200">
+            <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-200 animate-slideUp">
               <span>
                 Logged <strong>{shortcutToast.label}</strong> (
                 {formatCurrency(shortcutToast.amount, currency, { privacyMode })}
@@ -833,6 +873,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Lively Visual Analytics Strip (Budget Ring, 7-Day Rhythm, Top Categories) */}
+      <SpendingVisualsStrip
+        settings={settings}
+        cycleWindow={cycleWindow}
+        cycleTransactions={cycleTransactions}
+        allTransactions={allTransactions}
+        budgetPercent={metrics.budgetPercent}
+        totalBudgetedSpend={metrics.totalBudgetedSpend}
+        safeDailySpend={metrics.safeDailySpend}
+      />
 
       {/* 3 Summary Tiles: Income, Expense, On Credit (उधारो) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">

@@ -60,6 +60,7 @@ import {
   CURRENCIES,
   DEFAULT_RATES_TO_NPR,
   getAllCategories,
+  getDefaultShortcutsForCurrency,
   roundForCurrency,
 } from '../utils/currency';
 import {
@@ -145,9 +146,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [krwRateInput, setKrwRateInput] = useState(
     String(settings.exchangeRatesToNPR.KRW)
   );
-  const [gbpRateInput, setGbpRateInput] = useState(
-    String(settings.exchangeRatesToNPR.GBP)
-  );
   const [ratesSavedNote, setRatesSavedNote] = useState(false);
 
   // PIN management state
@@ -206,13 +204,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSaveRates = (e: React.FormEvent) => {
     e.preventDefault();
     const krw = parseFloat(krwRateInput);
-    const gbp = parseFloat(gbpRateInput);
-    if (!Number.isFinite(krw) || krw <= 0 || !Number.isFinite(gbp) || gbp <= 0)
-      return;
+    if (!Number.isFinite(krw) || krw <= 0) return;
     onUpdateExchangeRates({
       NPR: 1,
       KRW: krw,
-      GBP: gbp,
     });
     setRatesSavedNote(true);
     setTimeout(() => setRatesSavedNote(false), 2000);
@@ -706,8 +701,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </label>
 
                 {settings.showHeaderQuickSwitchers && (
-                  <div className="grid grid-cols-3 gap-2 pt-1">
-                    {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {(['NPR', 'KRW'] as CurrencyCode[]).map((code) => {
                       const meta = CURRENCIES[code];
                       const checked = settings.visibleCurrencies.includes(code);
                       return (
@@ -750,7 +745,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   role="group"
                   aria-label="Primary Currency"
                 >
-                  {(['NPR', 'KRW', 'GBP'] as CurrencyCode[]).map((code) => {
+                  {(['NPR', 'KRW'] as CurrencyCode[]).map((code) => {
                     const meta = CURRENCIES[code];
                     const active = settings.currency === code;
                     return (
@@ -793,7 +788,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {showExchangeRates && (
                   <form
                     onSubmit={handleSaveRates}
-                    className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                    className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5"
                   >
                     <div>
                       <label className="block text-[11px] text-slate-400 mb-1">
@@ -809,38 +804,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
-                        1 GBP (£) in NPR (रु)
-                      </label>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="any"
-                        min="0.01"
-                        value={gbpRateInput}
-                        onChange={(e) => setGbpRateInput(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                      />
-                    </div>
                     <div className="flex items-end gap-2">
                       <button
                         type="submit"
                         className="flex-1 py-1.5 px-3 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-700 text-white hover:opacity-90"
                       >
-                        Save Rates
+                        Save Rate
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setKrwRateInput(String(DEFAULT_RATES_TO_NPR.KRW));
-                          setGbpRateInput(String(DEFAULT_RATES_TO_NPR.GBP));
                           onUpdateExchangeRates({ ...DEFAULT_RATES_TO_NPR });
                           setRatesSavedNote(true);
                           setTimeout(() => setRatesSavedNote(false), 2000);
                         }}
                         className="py-1.5 px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                        title="Reset to default rates"
+                        title="Reset to default rate"
                       >
                         Reset
                       </button>
@@ -1077,14 +1057,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-amber-500" />
-                <span>1-Tap Quick Shortcuts (Wallet-Linked)</span>
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Optionally link each shortcut to a wallet so tapping it automatically updates that account balance.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-amber-500" />
+                  <span>1-Tap Quick Shortcuts (Wallet-Linked)</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tailored to {settings.currency}. Link each shortcut to a wallet so tapping updates its balance automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    quickShortcuts: getDefaultShortcutsForCurrency(
+                      settings.currency,
+                      savingsAccounts.length > 0
+                    ),
+                  })
+                }
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-crimson-400 transition"
+              >
+                Load {settings.currency === 'KRW' ? 'Korea (₩)' : 'Nepal (रु)'} Presets
+              </button>
             </div>
 
             <form

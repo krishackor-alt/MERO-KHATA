@@ -13,60 +13,27 @@ import {
   WishlistItem,
 } from '../types';
 import { addDaysMidnight, toISODate } from './calendar';
-import { convertCurrency, DEFAULT_RATES_TO_NPR } from './currency';
+import {
+  convertCurrency,
+  DEFAULT_RATES_TO_NPR,
+  getDefaultShortcutsForCurrency,
+} from './currency';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   currency: 'NPR',
   calendar: 'BS',
   theme: 'dark',
   salaryCycleDay: 1,
-  monthlyBudgetLimit: 55000,
+  monthlyBudgetLimit: 45000,
   exchangeRatesToNPR: { ...DEFAULT_RATES_TO_NPR },
   profileName: '',
   personalMotto: 'Track mindfully, save consistently',
   accentColor: 'crimson',
   privacyMode: false,
   pinHash: null,
-  visibleCurrencies: ['NPR', 'KRW', 'GBP'],
+  visibleCurrencies: ['NPR', 'KRW'],
   customCategories: [],
-  quickShortcuts: [
-    {
-      id: 'qs-tea',
-      label: 'Chiya / Coffee',
-      emoji: '☕',
-      amount: 150,
-      category: 'Food & Dining',
-      type: 'expense',
-      accountId: 'acc-cash',
-    },
-    {
-      id: 'qs-commute',
-      label: 'Commute',
-      emoji: '🚌',
-      amount: 200,
-      category: 'Transport',
-      type: 'expense',
-      accountId: 'acc-cash',
-    },
-    {
-      id: 'qs-lunch',
-      label: 'Lunch',
-      emoji: '🍛',
-      amount: 450,
-      category: 'Food & Dining',
-      type: 'expense',
-      accountId: 'acc-wallet',
-    },
-    {
-      id: 'qs-groceries',
-      label: 'Groceries',
-      emoji: '🛒',
-      amount: 1000,
-      category: 'Groceries',
-      type: 'expense',
-      accountId: 'acc-wallet',
-    },
-  ],
+  quickShortcuts: getDefaultShortcutsForCurrency('NPR', true),
   countdown: {
     enabled: true,
     title: 'Next Payday / Milestone',

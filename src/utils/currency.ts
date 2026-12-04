@@ -1,4 +1,9 @@
-import { AccentColor, CurrencyCode, CustomCategory } from '../types';
+import {
+  AccentColor,
+  CurrencyCode,
+  CustomCategory,
+  QuickShortcut,
+} from '../types';
 
 export interface CurrencyMeta {
   code: CurrencyCode;
@@ -26,15 +31,160 @@ export const CURRENCIES: Record<CurrencyCode, CurrencyMeta> = {
     flag: '🇰🇷',
     decimals: 0,
   },
-  GBP: {
-    code: 'GBP',
-    symbol: '£',
-    name: 'British Pound',
-    nepaliLabel: 'बेलायती पाउण्ड',
-    flag: '🇬🇧',
-    decimals: 2,
+};
+
+export interface CurrencyPresetConfig {
+  defaultShortcuts: QuickShortcut[];
+  quickAmounts: number[];
+  suggestedMonthlyBudget: number;
+  manualDescriptionPlaceholder: string;
+  smartPlaceholder: string;
+  smartExamples: string[];
+}
+
+export const CURRENCY_PRESETS: Record<CurrencyCode, CurrencyPresetConfig> = {
+  KRW: {
+    defaultShortcuts: [
+      {
+        id: 'qs-krw-metro',
+        label: 'Metro',
+        emoji: '🚇',
+        amount: 1800,
+        category: 'Transport',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+      {
+        id: 'qs-krw-bus',
+        label: 'Bus',
+        emoji: '🚌',
+        amount: 1550,
+        category: 'Transport',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+      {
+        id: 'qs-krw-coffee',
+        label: 'Coffee',
+        emoji: '☕',
+        amount: 4500,
+        category: 'Food & Dining',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+      {
+        id: 'qs-krw-meal',
+        label: 'Lunch / Meal',
+        emoji: '🍱',
+        amount: 9500,
+        category: 'Food & Dining',
+        type: 'expense',
+        accountId: 'acc-cash',
+      },
+      {
+        id: 'qs-krw-mart',
+        label: 'CU / GS25',
+        emoji: '🏪',
+        amount: 5000,
+        category: 'Groceries',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+    ],
+    quickAmounts: [1550, 1800, 5000, 10000, 50000],
+    suggestedMonthlyBudget: 1200000,
+    manualDescriptionPlaceholder: 'e.g., Seoul Metro, Bus 1550, CU Mart, Kimbap...',
+    smartPlaceholder:
+      'Type or speak: "Metro 1800, bus 1550, borrowed 50000 from Ramesh, gave 10000 to Suman"',
+    smartExamples: [
+      'Metro 1800, bus 1550, coffee 4500',
+      'Borrowed 50000 from Ramesh, gave 10000 to Suman',
+      'Paid ₩18,000 for dinner at Korean BBQ and ₩5,000 at CU',
+      'Paid back 20000 to Ramesh',
+    ],
+  },
+  NPR: {
+    defaultShortcuts: [
+      {
+        id: 'qs-npr-bus',
+        label: 'Local Bus',
+        emoji: '🚌',
+        amount: 25,
+        category: 'Transport',
+        type: 'expense',
+        accountId: 'acc-cash',
+      },
+      {
+        id: 'qs-npr-chiya',
+        label: 'Chiya',
+        emoji: '☕',
+        amount: 50,
+        category: 'Food & Dining',
+        type: 'expense',
+        accountId: 'acc-cash',
+      },
+      {
+        id: 'qs-npr-khaja',
+        label: 'Khaja / Momo',
+        emoji: '🥟',
+        amount: 200,
+        category: 'Food & Dining',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+      {
+        id: 'qs-npr-ride',
+        label: 'Pathao / Ride',
+        emoji: '🛵',
+        amount: 150,
+        category: 'Transport',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+      {
+        id: 'qs-npr-groceries',
+        label: 'Groceries',
+        emoji: '🛒',
+        amount: 500,
+        category: 'Groceries',
+        type: 'expense',
+        accountId: 'acc-wallet',
+      },
+    ],
+    quickAmounts: [25, 50, 200, 500, 1000],
+    suggestedMonthlyBudget: 45000,
+    manualDescriptionPlaceholder: 'e.g., Local Bus, Chiya, Bhatbhateni Groceries...',
+    smartPlaceholder:
+      'Type or speak: "Bus 25, chiya 50, borrowed 50000 from Ramesh, gave 3000 to Suman"',
+    smartExamples: [
+      'Local bus 25, chiya 50, momo 200',
+      'Borrowed 50000 from Ramesh, gave 3000 to Suman',
+      'Paid 1200 at Bhatbhateni from eSewa and 150 for Pathao',
+      'Paid back 10000 to Ramesh',
+    ],
   },
 };
+
+export function getDefaultShortcutsForCurrency(
+  currency: CurrencyCode,
+  linkDemoAccounts = false
+): QuickShortcut[] {
+  return CURRENCY_PRESETS[currency].defaultShortcuts.map((qs) => ({
+    ...qs,
+    accountId: linkDemoAccounts ? qs.accountId : undefined,
+  }));
+}
+
+export function isBuiltinDefaultShortcutId(id: string): boolean {
+  return (
+    id.startsWith('qs-krw-') ||
+    id.startsWith('qs-npr-') ||
+    id === 'qs-tea' ||
+    id === 'qs-commute' ||
+    id === 'qs-lunch' ||
+    id === 'qs-groceries'
+  );
+}
 
 export const ACCENT_THEMES: Record<
   AccentColor,
@@ -76,12 +226,10 @@ export const ACCENT_THEMES: Record<
  * Default exchange rates expressed in NPR per 1 unit of currency:
  * - 1 NPR = 1 NPR
  * - 1 KRW = 0.10 NPR (1 NPR = 10 KRW)
- * - 1 GBP = 170 NPR
  */
 export const DEFAULT_RATES_TO_NPR: Record<CurrencyCode, number> = {
   NPR: 1,
   KRW: 0.1,
-  GBP: 170,
 };
 
 export function roundForCurrency(amount: number, currency: CurrencyCode): number {
@@ -139,14 +287,6 @@ export function formatCurrency(
 
   if (currency === 'KRW') {
     const formatted = Math.round(absAmount).toLocaleString('en-US');
-    return `${signPrefix}${meta.symbol}${formatted}`;
-  }
-
-  if (currency === 'GBP') {
-    const formatted = absAmount.toLocaleString('en-GB', {
-      minimumFractionDigits: absAmount % 1 === 0 ? 0 : 2,
-      maximumFractionDigits: 2,
-    });
     return `${signPrefix}${meta.symbol}${formatted}`;
   }
 
